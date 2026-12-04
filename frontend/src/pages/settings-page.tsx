@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ModelCombobox } from "@/components/model-combobox"
 import { SelectField } from "@/components/select-field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
@@ -375,20 +376,17 @@ export function SettingsPage({ username }: { username: string }) {
             </div>
             <div className="space-y-2">
               <Label htmlFor="ai-model">模型</Label>
-              <Input
+              <ModelCombobox
                 id="ai-model"
-                list="ai-model-options"
                 value={aiModel}
-                onChange={(e) => setAIModel(e.target.value)}
+                onValueChange={setAIModel}
+                models={models}
                 placeholder="deepseek-chat"
-                className="mono text-xs"
-                autoComplete="off"
+                ariaLabel="模型"
               />
-              <datalist id="ai-model-options">
-                {models.map((id) => (
-                  <option key={id} value={id} />
-                ))}
-              </datalist>
+              <p className="text-xs text-muted-foreground">
+                可从「拉取模型」的结果中选择，也可以直接输入自定义模型名。
+              </p>
             </div>
             <div className="space-y-2 md:col-span-2">
               <Label htmlFor="ai-api-key">API Key</Label>
@@ -527,15 +525,17 @@ export function SettingsPage({ username }: { username: string }) {
             <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-2">
                 <Label htmlFor="ai-vision-model">视觉模型</Label>
-                <Input
+                <ModelCombobox
                   id="ai-vision-model"
-                  list="ai-model-options"
                   value={aiVisionModel}
-                  onChange={(e) => setAIVisionModel(e.target.value)}
+                  onValueChange={setAIVisionModel}
+                  models={models}
                   placeholder="deepseek-flash"
-                  className="mono text-xs"
-                  autoComplete="off"
+                  ariaLabel="视觉模型"
                 />
+                <p className="text-xs text-muted-foreground">
+                  可从拉取结果中选择，也可以直接输入。
+                </p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="ai-vision-detail">图片细节级别</Label>
