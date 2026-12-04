@@ -1,0 +1,13 @@
+services:
+  groupguard:
+    build: .
+    image: groupguard:latest
+    container_name: groupguard
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./data:/app/data
+    command: ["-config", "/app/data/config.yaml"]
+    environment:
+      - TZ=Asia/Shanghai

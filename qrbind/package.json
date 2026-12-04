@@ -1,0 +1,10 @@
+{
+  "name": "groupguard-qrbind",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "守护者群管扫码绑定 QQ 机器人辅助进程",
+  "dependencies": {
+    "@tencent-connect/qqbot-connector": "^1.2.0"
+  }
+}

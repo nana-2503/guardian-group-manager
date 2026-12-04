@@ -1,0 +1,21 @@
+# 运行时数据与密钥（不要提交）
+data/
+config.yaml
+config.yaml.tmp
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# 构建产物
+groupguard
+groupguard.exe
+frontend/node_modules/
+frontend/dist/
+qrbind/node_modules/
+internal/web/static/assets/
+
+# 编辑器 / 系统
+.DS_Store
+.idea/
+.vscode/
