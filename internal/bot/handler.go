@@ -398,7 +398,7 @@ func (h *Handler) shouldReply(ev qq.GroupMessage, group store.GroupConfig) bool 
 	case "all":
 		return true
 	case "mention":
-		return ev.EventType == qq.EventGroupAtMessage
+		return ev.EventType == qq.EventGroupAtMessage || ev.MentionedBot()
 	default:
 		return false
 	}

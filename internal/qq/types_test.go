@@ -1,9 +1,29 @@
 package qq
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestMentionedBot(t *testing.T) {
+	var msg GroupMessage
+	raw := `{"content":"<@BOT> 你好","mentions":[{"id":"BOT","is_you":true,"scope":"single"}]}`
+	if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !msg.MentionedBot() {
+		t.Error("message should mention bot")
+	}
+
+	var normal GroupMessage
+	if err := json.Unmarshal([]byte(`{"content":"你好","mentions":[{"id":"OTHER"}]}`), &normal); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if normal.MentionedBot() {
+		t.Error("normal message should not mention bot")
+	}
+}
 
 func TestARKCardTextAndPreview(t *testing.T) {
 	msg := GroupMessage{

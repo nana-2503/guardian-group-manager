@@ -725,6 +725,16 @@ func TestChatReplyModes(t *testing.T) {
 		defer api.mu.Unlock()
 		return len(api.sent) == 2
 	})
+
+	// 全量消息模式下，@ 机器人也会以 GROUP_MESSAGE_CREATE 推送，需要看 mentions。
+	fullAt := testMessage("CHAT_FULL_AT", "在吗", "member", "MEMBER_OPENID_C")
+	fullAt.Mentions = []qq.GroupMention{{ID: "BOT", IsYou: true, Scope: "single"}}
+	h.HandleGroupMessage(fullAt)
+	waitFor(t, "full-mode mention reply", func() bool {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		return len(api.sent) == 3
+	})
 }
 
 func TestChatReplyImage(t *testing.T) {
