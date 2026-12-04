@@ -30,7 +30,7 @@ type ModeratorAPI interface {
 	KickGroupMember(ctx context.Context, groupOpenID, memberOpenID string) error
 	SendGroupMessage(ctx context.Context, groupOpenID, content, replyTo string) error
 	SendGroupMarkdown(ctx context.Context, groupOpenID, content, replyTo string) error
-	SendGroupImage(ctx context.Context, groupOpenID string, image []byte, replyTo string, sequence int) error
+	SendGroupImage(ctx context.Context, groupOpenID string, image []byte, filename, replyTo string, sequence int) error
 }
 
 type ImageRecognizer interface {
@@ -484,7 +484,7 @@ func (h *Handler) replyChat(ev qq.GroupMessage, group store.GroupConfig, setting
 				h.sendChatText(ctx, ev, reply)
 				return
 			}
-			image, _, _, err := h.ai.GenerateImage(ctx, imagePrompt)
+			image, mime, _, err := h.ai.GenerateImage(ctx, imagePrompt)
 			if err != nil {
 				h.log.Warn("群聊助手生成图片失败", "group", ev.GroupOpenID, "err", err)
 				if reply == "" {
@@ -496,7 +496,11 @@ func (h *Handler) replyChat(ev qq.GroupMessage, group store.GroupConfig, setting
 			if reply != "" {
 				h.sendChatText(ctx, ev, reply)
 			}
-			if err := h.api.SendGroupImage(ctx, ev.GroupOpenID, image, ev.ID, 2); err != nil {
+			filename := "image.png"
+			if strings.Contains(strings.ToLower(mime), "jpeg") {
+				filename = "image.jpg"
+			}
+			if err := h.api.SendGroupImage(ctx, ev.GroupOpenID, image, filename, ev.ID, 2); err != nil {
 				h.log.Warn("群聊助手发送图片失败", "group", ev.GroupOpenID, "err", err)
 			}
 			return

@@ -491,7 +491,7 @@ func (c *Client) SendGroupMarkdown(ctx context.Context, groupOpenID, content, re
 
 // SendGroupImage 上传图片并以富媒体消息发送。replyTo 非空时为被动回复。
 // sequence 与 msg_id 联合使用，避免同一消息的文本回复和图片回复冲突。
-func (c *Client) SendGroupImage(ctx context.Context, groupOpenID string, image []byte, replyTo string, sequence int) error {
+func (c *Client) SendGroupImage(ctx context.Context, groupOpenID string, image []byte, filename, replyTo string, sequence int) error {
 	if len(image) == 0 {
 		return errors.New("图片内容为空")
 	}
@@ -502,9 +502,12 @@ func (c *Client) SendGroupImage(ctx context.Context, groupOpenID string, image [
 	if sequence <= 0 {
 		sequence = 2
 	}
+	if strings.TrimSpace(filename) == "" {
+		filename = "image.png"
+	}
 	upload := map[string]any{
 		"file_type":    1,
-		"file_name":    "image.png",
+		"file_name":    filename,
 		"file_data":    base64.StdEncoding.EncodeToString(image),
 		"srv_send_msg": false,
 	}

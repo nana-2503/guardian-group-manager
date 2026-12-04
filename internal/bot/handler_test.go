@@ -78,7 +78,7 @@ func (f *fakeAPI) SendGroupMarkdown(ctx context.Context, groupOpenID, content, r
 	return nil
 }
 
-func (f *fakeAPI) SendGroupImage(ctx context.Context, groupOpenID string, image []byte, replyTo string, sequence int) error {
+func (f *fakeAPI) SendGroupImage(ctx context.Context, groupOpenID string, image []byte, filename, replyTo string, sequence int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.images = append(f.images, imageCall{groupOpenID, replyTo, sequence, len(image)})

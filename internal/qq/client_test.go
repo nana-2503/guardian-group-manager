@@ -255,7 +255,7 @@ func TestSendGroupImage(t *testing.T) {
 	})
 
 	c, _ := testClient(t, mux)
-	if err := c.SendGroupImage(context.Background(), "G1", []byte("img"), "M1", 2); err != nil {
+	if err := c.SendGroupImage(context.Background(), "G1", []byte("img"), "image.png", "M1", 2); err != nil {
 		t.Fatalf("send image: %v", err)
 	}
 	if !uploaded || !sent {
