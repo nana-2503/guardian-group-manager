@@ -56,6 +56,7 @@ export interface GroupConfig {
   image_check: boolean
   video_check: boolean
   ai_check: boolean
+  reply_mode: "off" | "mention" | "all"
   nickname_check: boolean
   flood_check: boolean
   flood_window_seconds: number
@@ -82,6 +83,7 @@ export interface GroupInput {
   image_check: boolean
   video_check: boolean
   ai_check: boolean
+  reply_mode: "off" | "mention" | "all"
   nickname_check: boolean
   flood_check: boolean
   flood_window_seconds: number
@@ -158,6 +160,15 @@ export interface Settings {
   ai_max_image_mb: number
   ai_concurrency: number
   ai_queue_timeout_seconds: number
+  ai_image_model: string
+  ai_image_base_url: string
+  ai_image_api_key: string
+  ai_image_size: string
+  ai_image_timeout_seconds: number
+  ai_chat_daily_limit: number
+  ai_chat_cooldown_seconds: number
+  ai_chat_max_reply_chars: number
+  ai_chat_max_input_chars: number
   ai_headers: AIHeader[]
 }
 

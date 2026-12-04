@@ -79,6 +79,15 @@ export function SettingsPage({ username }: { username: string }) {
   const [aiMaxImageMB, setAIMaxImageMB] = useState(5)
   const [aiConcurrency, setAIConcurrency] = useState(6)
   const [aiQueueTimeout, setAIQueueTimeout] = useState(20)
+  const [aiImageModel, setAIImageModel] = useState("")
+  const [aiImageBaseURL, setAIImageBaseURL] = useState("")
+  const [aiImageAPIKey, setAIImageAPIKey] = useState("")
+  const [aiImageSize, setAIImageSize] = useState("1024x1024")
+  const [aiImageTimeout, setAIImageTimeout] = useState(60)
+  const [aiChatDailyLimit, setAIChatDailyLimit] = useState(200)
+  const [aiChatCooldown, setAIChatCooldown] = useState(5)
+  const [aiChatMaxReply, setAIChatMaxReply] = useState(500)
+  const [aiChatMaxInput, setAIChatMaxInput] = useState(500)
   const [aiHeaders, setAIHeaders] = useState<AIHeader[]>([])
   const [provider, setProvider] = useState<Provider>("deepseek")
   const [models, setModels] = useState<string[]>([])
@@ -109,6 +118,15 @@ export function SettingsPage({ username }: { username: string }) {
         setAIMaxImageMB(data.ai_max_image_mb || 5)
         setAIConcurrency(data.ai_concurrency || 6)
         setAIQueueTimeout(data.ai_queue_timeout_seconds || 20)
+        setAIImageModel(data.ai_image_model ?? "")
+        setAIImageBaseURL(data.ai_image_base_url ?? "")
+        setAIImageAPIKey(data.ai_image_api_key ?? "")
+        setAIImageSize(data.ai_image_size || "1024x1024")
+        setAIImageTimeout(data.ai_image_timeout_seconds || 60)
+        setAIChatDailyLimit(data.ai_chat_daily_limit || 200)
+        setAIChatCooldown(data.ai_chat_cooldown_seconds || 5)
+        setAIChatMaxReply(data.ai_chat_max_reply_chars || 500)
+        setAIChatMaxInput(data.ai_chat_max_input_chars || 500)
         setAIHeaders(Array.isArray(data.ai_headers) ? data.ai_headers : [])
         const base = (data.ai_base_url || "").replace(/\/+$/, "")
         if (base === OPENCODE_GO_BASE) setProvider("opencode")
@@ -154,6 +172,15 @@ export function SettingsPage({ username }: { username: string }) {
           ai_max_image_mb: aiMaxImageMB,
           ai_concurrency: aiConcurrency,
           ai_queue_timeout_seconds: aiQueueTimeout,
+          ai_image_model: aiImageModel.trim(),
+          ai_image_base_url: aiImageBaseURL.trim(),
+          ai_image_api_key: aiImageAPIKey.trim(),
+          ai_image_size: aiImageSize.trim() || "1024x1024",
+          ai_image_timeout_seconds: aiImageTimeout,
+          ai_chat_daily_limit: aiChatDailyLimit,
+          ai_chat_cooldown_seconds: aiChatCooldown,
+          ai_chat_max_reply_chars: aiChatMaxReply,
+          ai_chat_max_input_chars: aiChatMaxInput,
           ai_headers: aiHeaders
             .map((h) => ({ name: h.name.trim(), value: h.value.trim() }))
             .filter((h) => h.name || h.value),
@@ -562,6 +589,122 @@ export function SettingsPage({ username }: { username: string }) {
                   max={32}
                   value={aiMaxImageMB}
                   onChange={(e) => setAIMaxImageMB(Number(e.target.value) || 5)}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3 rounded-lg border p-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium">群聊助手与图片生成</p>
+              <p className="text-xs text-muted-foreground">
+                在「群组」页选择「仅 @ 机器人」或「所有消息」后生效。模型只回复文字和生成图片，不执行代码、不查询服务器信息。
+              </p>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2 md:col-span-2">
+                <Label htmlFor="ai-image-model">图片生成模型（可选）</Label>
+                <ModelCombobox
+                  id="ai-image-model"
+                  value={aiImageModel}
+                  onValueChange={setAIImageModel}
+                  models={models}
+                  placeholder="例如 gpt-image-1 / flux.1"
+                  ariaLabel="图片生成模型"
+                  emptyHint="可直接输入图片模型名；留空关闭图片生成"
+                />
+                <p className="text-xs text-muted-foreground">
+                  留空关闭图片生成；填好后调用 OpenAI 兼容的 /images/generations 接口。
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-image-base-url">图片接口地址（可选）</Label>
+                <Input
+                  id="ai-image-base-url"
+                  value={aiImageBaseURL}
+                  onChange={(e) => setAIImageBaseURL(e.target.value)}
+                  placeholder="留空复用；也可填完整 /images/generations 地址"
+                  className="mono text-xs"
+                  autoComplete="off"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-image-api-key">图片 API Key（可选）</Label>
+                <Input
+                  id="ai-image-api-key"
+                  type="password"
+                  value={aiImageAPIKey}
+                  onChange={(e) => setAIImageAPIKey(e.target.value)}
+                  placeholder="留空复用上方 API Key"
+                  className="mono text-xs"
+                  autoComplete="new-password"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-image-size">图片尺寸</Label>
+                <Input
+                  id="ai-image-size"
+                  value={aiImageSize}
+                  onChange={(e) => setAIImageSize(e.target.value)}
+                  placeholder="1024x1024"
+                  className="mono text-xs"
+                  autoComplete="off"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-image-timeout">图片超时（秒）</Label>
+                <Input
+                  id="ai-image-timeout"
+                  type="number"
+                  min={10}
+                  max={300}
+                  value={aiImageTimeout}
+                  onChange={(e) => setAIImageTimeout(Number(e.target.value) || 60)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-chat-daily-limit">群聊每日上限</Label>
+                <Input
+                  id="ai-chat-daily-limit"
+                  type="number"
+                  min={1}
+                  max={100000}
+                  value={aiChatDailyLimit}
+                  onChange={(e) => setAIChatDailyLimit(Number(e.target.value) || 200)}
+                />
+                <p className="text-xs text-muted-foreground">文字回复和图片生成共用。</p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-chat-cooldown">每人冷却（秒）</Label>
+                <Input
+                  id="ai-chat-cooldown"
+                  type="number"
+                  min={1}
+                  max={3600}
+                  value={aiChatCooldown}
+                  onChange={(e) => setAIChatCooldown(Number(e.target.value) || 5)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-chat-max-reply">最大回复字数</Label>
+                <Input
+                  id="ai-chat-max-reply"
+                  type="number"
+                  min={50}
+                  max={2000}
+                  value={aiChatMaxReply}
+                  onChange={(e) => setAIChatMaxReply(Number(e.target.value) || 500)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-chat-max-input">最大输入字数</Label>
+                <Input
+                  id="ai-chat-max-input"
+                  type="number"
+                  min={50}
+                  max={4000}
+                  value={aiChatMaxInput}
+                  onChange={(e) => setAIChatMaxInput(Number(e.target.value) || 500)}
                 />
               </div>
             </div>
