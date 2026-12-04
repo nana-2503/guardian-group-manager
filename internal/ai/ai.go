@@ -551,6 +551,9 @@ func (m *Manager) GenerateImage(ctx context.Context, prompt string) ([]byte, str
 	if item.B64JSON != "" {
 		data, err := base64.StdEncoding.DecodeString(item.B64JSON)
 		if err != nil {
+			data, err = base64.RawStdEncoding.DecodeString(item.B64JSON)
+		}
+		if err != nil {
 			trace.Response = "图片 base64 解析失败"
 			return nil, "", trace, fmt.Errorf("图片 base64 解析失败：%w", err)
 		}
