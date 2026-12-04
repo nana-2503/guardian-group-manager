@@ -67,17 +67,25 @@ export function ModelCombobox({
           setQuery(event.target.value)
           setOpen(true)
         }}
+        onClick={() => {
+          if (!open) {
+            setQuery("")
+            setOpen(true)
+          }
+        }}
         placeholder={placeholder}
         aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
         autoComplete="off"
-        className="mono pr-9 text-xs"
+        className="mono pr-10 text-xs"
         disabled={disabled}
       />
       <Button
         type="button"
         variant="ghost"
-        size="icon-xs"
-        className="absolute inset-y-1 right-1 text-muted-foreground"
+        size="icon-sm"
+        className="absolute inset-y-0.5 right-0.5 text-muted-foreground"
         aria-label="展开模型列表"
         disabled={disabled}
         onClick={() => {
@@ -89,7 +97,11 @@ export function ModelCombobox({
       </Button>
 
       {open ? (
-        <div className="absolute inset-x-0 top-[calc(100%+0.25rem)] z-50 max-h-60 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
+        <div
+          role="listbox"
+          className="absolute inset-x-0 top-[calc(100%+0.25rem)] z-50 max-h-60 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
           {models.length === 0 ? (
             <p className="px-2.5 py-3 text-xs text-muted-foreground">{emptyHint}</p>
           ) : filtered.length === 0 ? (
@@ -101,6 +113,13 @@ export function ModelCombobox({
               <button
                 key={model}
                 type="button"
+                role="option"
+                aria-selected={model === value}
+                onPointerDown={(event) => {
+                  // 移动端输入框失焦会先触发 click 丢失，按下即选中更可靠。
+                  event.preventDefault()
+                  select(model)
+                }}
                 onClick={() => select(model)}
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground"
               >
