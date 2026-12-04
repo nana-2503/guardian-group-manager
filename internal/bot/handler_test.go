@@ -32,13 +32,6 @@ type sentCall struct {
 	replyTo string
 }
 
-type imageCall struct {
-	group    string
-	replyTo  string
-	sequence int
-	size     int
-}
-
 type fakeAPI struct {
 	mu        sync.Mutex
 	deleted   []string
@@ -46,7 +39,6 @@ type fakeAPI struct {
 	kicked    []string
 	sent      []sentCall
 	markdown  []sentCall
-	images    []imageCall
 	deleteErr error
 }
 
@@ -75,13 +67,6 @@ func (f *fakeAPI) SendGroupMarkdown(ctx context.Context, groupOpenID, content, r
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.markdown = append(f.markdown, sentCall{groupOpenID, content, replyTo})
-	return nil
-}
-
-func (f *fakeAPI) SendGroupImage(ctx context.Context, groupOpenID string, image []byte, filename, replyTo string, sequence int) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.images = append(f.images, imageCall{groupOpenID, replyTo, sequence, len(image)})
 	return nil
 }
 
@@ -647,148 +632,6 @@ func TestVideoFirstFrameAICheck(t *testing.T) {
 	}
 	if rec := aiLogs[0]; rec.Category != "恶心" || !rec.IsAd {
 		t.Errorf("ai log = %+v", rec)
-	}
-}
-
-func waitFor(t *testing.T, desc string, fn func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if fn() {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("timeout waiting for %s", desc)
-}
-
-func TestChatReplyModes(t *testing.T) {
-	h, st, api := setupHandler(t)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"choices":[{"message":{"content":"{\"reply\":\"你好呀\",\"image_prompt\":\"\"}"}}]}`)
-	}))
-	defer srv.Close()
-	mgr := ai.NewManager(nil)
-	mgr.Update(ai.Config{
-		Enabled: true, BaseURL: srv.URL, APIKey: "sk", Model: "chat-model",
-		Timeout: 5 * time.Second, MinLength: 1,
-		ChatDailyLimit: 10, ChatMaxReplyChars: 500, ChatMaxInputChars: 500,
-	})
-	h.EnableAI(mgr)
-
-	g, found, err := st.GetGroup("GROUP_OPENID_1")
-	if err != nil || !found {
-		t.Fatalf("get group: found=%v err=%v", found, err)
-	}
-	g.ReplyMode = "all"
-	g.AICheck = false
-	g.KeywordCheck = false
-	g.BlockLinks = false
-	g.ImageCheck = false
-	g.NicknameCheck = false
-	g.FloodCheck = false
-	if err := st.UpdateGroup(g); err != nil {
-		t.Fatalf("update group: %v", err)
-	}
-
-	h.HandleGroupMessage(testMessage("CHAT_ALL", "你好", "member", "MEMBER_OPENID_A"))
-	waitFor(t, "all-mode reply", func() bool {
-		api.mu.Lock()
-		defer api.mu.Unlock()
-		return len(api.sent) == 1
-	})
-	api.mu.Lock()
-	if api.sent[0].content != "你好呀" || api.sent[0].replyTo != "CHAT_ALL" {
-		t.Errorf("sent = %+v", api.sent[0])
-	}
-	api.mu.Unlock()
-
-	// 仅 @ 模式：普通消息不回复，@ 消息回复。
-	g.ReplyMode = "mention"
-	if err := st.UpdateGroup(g); err != nil {
-		t.Fatalf("update group: %v", err)
-	}
-	h.HandleGroupMessage(testMessage("CHAT_PLAIN", "你好", "member", "MEMBER_OPENID_A"))
-	time.Sleep(150 * time.Millisecond)
-	api.mu.Lock()
-	if len(api.sent) != 1 {
-		t.Errorf("plain message should not reply, sent=%d", len(api.sent))
-	}
-	api.mu.Unlock()
-
-	at := testMessage("CHAT_AT", "在吗", "member", "MEMBER_OPENID_B")
-	at.EventType = qq.EventGroupAtMessage
-	h.HandleGroupMessage(at)
-	waitFor(t, "mention-mode reply", func() bool {
-		api.mu.Lock()
-		defer api.mu.Unlock()
-		return len(api.sent) == 2
-	})
-
-	// 全量消息模式下，@ 机器人也会以 GROUP_MESSAGE_CREATE 推送，需要看 mentions。
-	fullAt := testMessage("CHAT_FULL_AT", "在吗", "member", "MEMBER_OPENID_C")
-	fullAt.Mentions = []qq.GroupMention{{ID: "BOT", IsYou: true, Scope: "single"}}
-	h.HandleGroupMessage(fullAt)
-	waitFor(t, "full-mode mention reply", func() bool {
-		api.mu.Lock()
-		defer api.mu.Unlock()
-		return len(api.sent) == 3
-	})
-}
-
-func TestChatReplyImage(t *testing.T) {
-	h, st, api := setupHandler(t)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/chat/completions":
-			io.WriteString(w, `{"choices":[{"message":{"content":"{\"reply\":\"画好了\",\"image_prompt\":\"一只橘猫\"}"}}]}`)
-		case "/images/generations":
-			io.WriteString(w, `{"data":[{"b64_json":"aW1hZ2U="}]}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-	mgr := ai.NewManager(nil)
-	mgr.Update(ai.Config{
-		Enabled: true, BaseURL: srv.URL, APIKey: "sk", Model: "chat-model",
-		Timeout: 5 * time.Second, MinLength: 1,
-		ImageModel: "image-model", ImageBaseURL: srv.URL, ImageAPIKey: "sk",
-		ImageSize: "1024x1024", ImageTimeout: 5 * time.Second,
-		ChatDailyLimit: 10, ChatMaxReplyChars: 500, ChatMaxInputChars: 500,
-	})
-	h.EnableAI(mgr)
-
-	g, found, err := st.GetGroup("GROUP_OPENID_1")
-	if err != nil || !found {
-		t.Fatalf("get group: found=%v err=%v", found, err)
-	}
-	g.ReplyMode = "all"
-	g.AICheck = false
-	g.KeywordCheck = false
-	g.BlockLinks = false
-	g.ImageCheck = false
-	g.NicknameCheck = false
-	g.FloodCheck = false
-	if err := st.UpdateGroup(g); err != nil {
-		t.Fatalf("update group: %v", err)
-	}
-
-	h.HandleGroupMessage(testMessage("CHAT_IMG", "画一只猫", "member", "MEMBER_OPENID_A"))
-	waitFor(t, "image reply", func() bool {
-		api.mu.Lock()
-		defer api.mu.Unlock()
-		return len(api.images) == 1 && len(api.sent) == 1
-	})
-	api.mu.Lock()
-	defer api.mu.Unlock()
-	if api.sent[0].content != "画好了" {
-		t.Errorf("text = %+v", api.sent[0])
-	}
-	if api.images[0].size != len("image") || api.images[0].sequence != 2 || api.images[0].replyTo != "CHAT_IMG" {
-		t.Errorf("image = %+v", api.images[0])
 	}
 }
 

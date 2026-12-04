@@ -3,7 +3,6 @@ package qq
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -486,63 +485,6 @@ func (c *Client) SendGroupMarkdown(ctx context.Context, groupOpenID, content, re
 	}
 	path := "/v2/groups/" + url.PathEscape(groupOpenID) + "/messages"
 	_, err := c.doJSON(ctx, http.MethodPost, path, payload)
-	return err
-}
-
-// SendGroupImage 上传图片并以富媒体消息发送。replyTo 非空时为被动回复。
-// sequence 与 msg_id 联合使用，避免同一消息的文本回复和图片回复冲突。
-func (c *Client) SendGroupImage(ctx context.Context, groupOpenID string, image []byte, filename, replyTo string, sequence int) error {
-	if len(image) == 0 {
-		return errors.New("图片内容为空")
-	}
-	// 官方二进制直传上限 5MB，超过时请改用分片上传。
-	if len(image) > 5<<20 {
-		return errors.New("图片超过 5MB，无法通过二进制上传")
-	}
-	if sequence <= 0 {
-		sequence = 2
-	}
-	if strings.TrimSpace(filename) == "" {
-		filename = "image.png"
-	}
-	upload := map[string]any{
-		"file_type":    1,
-		"file_name":    filename,
-		"file_data":    base64.StdEncoding.EncodeToString(image),
-		"srv_send_msg": false,
-	}
-	path := "/v2/groups/" + url.PathEscape(groupOpenID) + "/files"
-	raw, err := c.doJSON(ctx, http.MethodPost, path, upload)
-	if err != nil {
-		return err
-	}
-	var uploadResp struct {
-		FileInfo string `json:"file_info"`
-		Data     struct {
-			FileInfo string `json:"file_info"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &uploadResp); err != nil {
-		return fmt.Errorf("解析图片上传响应失败：%w", err)
-	}
-	fileInfo := uploadResp.FileInfo
-	if fileInfo == "" {
-		fileInfo = uploadResp.Data.FileInfo
-	}
-	if fileInfo == "" {
-		return errors.New("图片上传未返回 file_info")
-	}
-
-	payload := map[string]any{
-		"msg_type": 7,
-		"media":    map[string]string{"file_info": fileInfo},
-	}
-	if replyTo != "" {
-		payload["msg_id"] = replyTo
-		payload["msg_seq"] = sequence
-	}
-	path = "/v2/groups/" + url.PathEscape(groupOpenID) + "/messages"
-	_, err = c.doJSON(ctx, http.MethodPost, path, payload)
 	return err
 }
 

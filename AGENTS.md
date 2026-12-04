@@ -40,5 +40,4 @@ npx shadcn@latest add button card dialog select switch ... -y -o
 - AI 视觉审核除广告外，还必须识别色情以及粪便/排泄物（屎、粑粑）、呕吐物等恶心图片，命中按群 AI 处置方式撤回/禁言。
 - 视频检测：逐群「禁止视频」开关直接撤回所有视频（`video/*` 或常见视频扩展名）；未禁止时，开启「图片/视频检测」+「AI 检测」的群会由 ffmpeg 截取视频首帧，交给 AI 视觉审核（失败回退本地 OCR）。视频附件不再被当作图片处理，日志 `kind=video`。
 - 内置敏感词：`internal/store/default_rules.go` 维护内置规则（广告、AI 中转、辱骂、色情、电报/纸飞机、VPN/梯子/翻墙、外挂/作弊，以及赌博博彩、跑分洗钱、毒品枪爆、假证假币、个人信息、贷款套现、传销资金盘、账号交易、色情引流、黑客盗号、走私违禁品等灰产）。`SeedDefaultRules` 在启动时按 `default_rules_version` 补齐缺失项，不覆盖同名规则；调整规则内容时需同时升级该版本号。
-- 群聊助手：按群 `reply_mode` 控制（`off` / `mention` / `all`）；只调用无工具的对话接口，模型只能返回文字和图片提示词，不执行代码、不查询服务器信息；图片走 OpenAI 兼容 `images/generations` 接口，再通过 QQ 富媒体上传发送。文字和图片都受每人冷却、每日上限和长度限制。`mention` 模式同时兼容 `GROUP_AT_MESSAGE_CREATE` 和全量 `GROUP_MESSAGE_CREATE` 的 `mentions[].is_you`。
 - 构建/运行：`docker compose build && docker compose up -d`；测试 `go test ./...`。

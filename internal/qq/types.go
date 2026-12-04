@@ -39,18 +39,6 @@ type GroupUser struct {
 	MemberNickname string `json:"member_nickname"`
 }
 
-// GroupMention 是群消息里被 @ 的成员。全量消息模式下用它判断是否 @ 了机器人。
-type GroupMention struct {
-	ID             string `json:"id"`
-	Username       string `json:"username"`
-	Bot            bool   `json:"bot"`
-	MemberOpenID   string `json:"member_openid"`
-	MemberRole     string `json:"member_role"`
-	IsYou          bool   `json:"is_you"`
-	Scope          string `json:"scope"` // all | single
-	MemberNickname string `json:"member_nickname"`
-}
-
 type Attachment struct {
 	URL         string `json:"url"`
 	Filename    string `json:"filename"`
@@ -177,30 +165,18 @@ type MsgElement struct {
 }
 
 type GroupMessage struct {
-	ID          string         `json:"id"`
-	Author      GroupUser      `json:"author"`
-	Content     string         `json:"content"`
-	GroupOpenID string         `json:"group_openid"`
-	Timestamp   string         `json:"timestamp"`
-	MessageType int            `json:"message_type"`
-	Attachments []Attachment   `json:"attachments"`
-	ARKData     *ARKData       `json:"ark_data"`
-	Elements    []MsgElement   `json:"msg_elements"`
-	Mentions    []GroupMention `json:"mentions"`
+	ID          string       `json:"id"`
+	Author      GroupUser    `json:"author"`
+	Content     string       `json:"content"`
+	GroupOpenID string       `json:"group_openid"`
+	Timestamp   string       `json:"timestamp"`
+	MessageType int          `json:"message_type"`
+	Attachments []Attachment `json:"attachments"`
+	ARKData     *ARKData     `json:"ark_data"`
+	Elements    []MsgElement `json:"msg_elements"`
 
 	// EventType 由网关填充，用于区分全量消息和 @ 消息。
 	EventType string `json:"-"`
-}
-
-// MentionedBot 报告全量消息是否 @ 了当前机器人。
-// GROUP_AT_MESSAGE_CREATE 事件本身已经保证是 @ 机器人，不依赖该字段。
-func (m *GroupMessage) MentionedBot() bool {
-	for _, mention := range m.Mentions {
-		if mention.IsYou {
-			return true
-		}
-	}
-	return false
 }
 
 // ModerationText 返回用于关键词检测的文本，包含正文、卡片文字与聊天记录/引用等嵌套元素。

@@ -30,16 +30,14 @@ type Rule struct {
 }
 
 type GroupConfig struct {
-	GroupID      string `json:"group_id"`
-	Name         string `json:"name"`
-	Enabled      bool   `json:"enabled"`
-	KeywordCheck bool   `json:"keyword_check"`
-	BlockLinks   bool   `json:"block_links"`
-	ImageCheck   bool   `json:"image_check"`
-	VideoCheck   bool   `json:"video_check"`
-	AICheck      bool   `json:"ai_check"`
-	// ReplyMode 控制群聊助手：off 关闭，mention 仅 @ 机器人，all 所有消息。
-	ReplyMode     string   `json:"reply_mode"`
+	GroupID       string   `json:"group_id"`
+	Name          string   `json:"name"`
+	Enabled       bool     `json:"enabled"`
+	KeywordCheck  bool     `json:"keyword_check"`
+	BlockLinks    bool     `json:"block_links"`
+	ImageCheck    bool     `json:"image_check"`
+	VideoCheck    bool     `json:"video_check"`
+	AICheck       bool     `json:"ai_check"`
 	NicknameCheck bool     `json:"nickname_check"`
 	ExemptAdmins  bool     `json:"exempt_admins"`
 	ExemptMembers []string `json:"exempt_members"`
@@ -109,18 +107,6 @@ type Settings struct {
 	AIMaxImageMB    int    `json:"ai_max_image_mb"`
 	AIConcurrency   int    `json:"ai_concurrency"`
 	AIQueueTimeout  int    `json:"ai_queue_timeout_seconds"`
-
-	// 群聊助手与图片生成。图片模型为空时关闭图片生成。
-	AIImageModel          string `json:"ai_image_model"`
-	AIImageBaseURL        string `json:"ai_image_base_url"`
-	AIImageAPIKey         string `json:"ai_image_api_key"`
-	AIImageSize           string `json:"ai_image_size"`
-	AIImageTimeoutSeconds int    `json:"ai_image_timeout_seconds"`
-	AIChatDailyLimit      int    `json:"ai_chat_daily_limit"`
-	AIChatCooldownSeconds int    `json:"ai_chat_cooldown_seconds"`
-	AIChatMaxReplyChars   int    `json:"ai_chat_max_reply_chars"`
-	AIChatMaxInputChars   int    `json:"ai_chat_max_input_chars"`
-
 	// AIHeaders 是调用网关时的额外请求头，例如 OpenCode Go 需要的 x-opencode-session。
 	AIHeaders []HeaderKV `json:"ai_headers"`
 }
@@ -154,7 +140,6 @@ CREATE TABLE IF NOT EXISTS groups (
     image_check    INTEGER NOT NULL DEFAULT 1,
     video_check    INTEGER NOT NULL DEFAULT 0,
     ai_check       INTEGER NOT NULL DEFAULT 0,
-    reply_mode     TEXT    NOT NULL DEFAULT 'off',
     nickname_check INTEGER NOT NULL DEFAULT 0,
     flood_check INTEGER NOT NULL DEFAULT 0,
     flood_window_seconds INTEGER NOT NULL DEFAULT 60,
@@ -346,7 +331,6 @@ func (s *Store) ensureViolationColumns() error {
 		{"violation_window_hours", `ALTER TABLE groups ADD COLUMN violation_window_hours INTEGER NOT NULL DEFAULT 24`},
 		{"kick_limit", `ALTER TABLE groups ADD COLUMN kick_limit INTEGER NOT NULL DEFAULT 0`},
 		{"video_check", `ALTER TABLE groups ADD COLUMN video_check INTEGER NOT NULL DEFAULT 0`},
-		{"reply_mode", `ALTER TABLE groups ADD COLUMN reply_mode TEXT NOT NULL DEFAULT 'off'`},
 		{"command_admins", `ALTER TABLE groups ADD COLUMN command_admins TEXT NOT NULL DEFAULT ''`},
 		{"command_allow_group_admins", `ALTER TABLE groups ADD COLUMN command_allow_group_admins INTEGER NOT NULL DEFAULT 1`},
 		{"nickname_check", `ALTER TABLE groups ADD COLUMN nickname_check INTEGER NOT NULL DEFAULT 0`},
@@ -537,7 +521,7 @@ func (s *Store) DeleteRule(id int64) error {
 
 // ---------- groups ----------
 
-const groupColumns = `group_id, name, enabled, keyword_check, block_links, image_check, video_check, ai_check, reply_mode, nickname_check,
+const groupColumns = `group_id, name, enabled, keyword_check, block_links, image_check, video_check, ai_check, nickname_check,
 	flood_check, flood_window_seconds, flood_max_messages, flood_mute_minutes,
 	exempt_admins, exempt_members, message_mode, updated_at,
 	violation_limit, violation_action, violation_mute_seconds, violation_window_hours, kick_limit, command_admins, command_allow_group_admins`
@@ -546,7 +530,7 @@ func scanGroup(scanner interface{ Scan(...any) error }) (GroupConfig, error) {
 	var g GroupConfig
 	var en, kc, bl, ic, vc, ac, nc, fc, ea, allowGroupAdmins int
 	var members, commandAdmins string
-	if err := scanner.Scan(&g.GroupID, &g.Name, &en, &kc, &bl, &ic, &vc, &ac, &g.ReplyMode, &nc,
+	if err := scanner.Scan(&g.GroupID, &g.Name, &en, &kc, &bl, &ic, &vc, &ac, &nc,
 		&fc, &g.FloodWindowSeconds, &g.FloodMaxMessages, &g.FloodMuteMinutes,
 		&ea, &members, &g.MessageMode, &g.UpdatedAt,
 		&g.ViolationLimit, &g.ViolationAction, &g.ViolationMuteSeconds, &g.ViolationWindowHours, &g.KickLimit,
@@ -565,11 +549,6 @@ func scanGroup(scanner interface{ Scan(...any) error }) (GroupConfig, error) {
 	g.ExemptMembers = decodeOpenIDs(members)
 	g.CommandAdmins = decodeOpenIDs(commandAdmins)
 	g.CommandAllowGroupAdmins = allowGroupAdmins != 0
-	switch g.ReplyMode {
-	case "mention", "all":
-	default:
-		g.ReplyMode = "off"
-	}
 	if g.ViolationAction == "" {
 		g.ViolationAction = "mute"
 	}
@@ -596,11 +575,11 @@ func (s *Store) EnsureGroup(groupID, name, messageMode string) (GroupConfig, err
 	if groupID == "" {
 		return GroupConfig{}, fmt.Errorf("群 openid 不能为空")
 	}
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO groups(group_id, name, enabled, keyword_check, block_links, image_check, video_check, ai_check, reply_mode, nickname_check,
+	if _, err := s.db.Exec(`INSERT OR IGNORE INTO groups(group_id, name, enabled, keyword_check, block_links, image_check, video_check, ai_check, nickname_check,
 		flood_check, flood_window_seconds, flood_max_messages, flood_mute_minutes,
 		exempt_admins, exempt_members, message_mode, updated_at,
 		violation_limit, violation_action, violation_mute_seconds, violation_window_hours, kick_limit, command_admins, command_allow_group_admins)
-		VALUES(?,?,1,1,0,1,0,0,'off',0,0,60,5,10,1,'',?,?,0,'mute',600,24,0,'',1)`, groupID, name, messageMode, nowString()); err != nil {
+		VALUES(?,?,1,1,0,1,0,0,0,0,60,5,10,1,'',?,?,0,'mute',600,24,0,'',1)`, groupID, name, messageMode, nowString()); err != nil {
 		return GroupConfig{}, err
 	}
 	if name != "" {
@@ -636,12 +615,12 @@ func (s *Store) ListGroups() ([]GroupConfig, error) {
 }
 
 func (s *Store) UpdateGroup(g GroupConfig) error {
-	res, err := s.db.Exec(`UPDATE groups SET name=?, enabled=?, keyword_check=?, block_links=?, image_check=?, video_check=?, ai_check=?, reply_mode=?, nickname_check=?,
+	res, err := s.db.Exec(`UPDATE groups SET name=?, enabled=?, keyword_check=?, block_links=?, image_check=?, video_check=?, ai_check=?, nickname_check=?,
 		flood_check=?, flood_window_seconds=?, flood_max_messages=?, flood_mute_minutes=?,
 		exempt_admins=?, exempt_members=?, message_mode=?, updated_at=?,
 		violation_limit=?, violation_action=?, violation_mute_seconds=?, violation_window_hours=?, kick_limit=?,
 		command_admins=?, command_allow_group_admins=? WHERE group_id=?`,
-		g.Name, boolInt(g.Enabled), boolInt(g.KeywordCheck), boolInt(g.BlockLinks), boolInt(g.ImageCheck), boolInt(g.VideoCheck), boolInt(g.AICheck), g.ReplyMode, boolInt(g.NicknameCheck),
+		g.Name, boolInt(g.Enabled), boolInt(g.KeywordCheck), boolInt(g.BlockLinks), boolInt(g.ImageCheck), boolInt(g.VideoCheck), boolInt(g.AICheck), boolInt(g.NicknameCheck),
 		boolInt(g.FloodCheck), g.FloodWindowSeconds, g.FloodMaxMessages, g.FloodMuteMinutes,
 		boolInt(g.ExemptAdmins),
 		encodeOpenIDs(g.ExemptMembers), g.MessageMode, nowString(),
@@ -1021,18 +1000,6 @@ func (s *Store) loadAISettings(st *Settings) error {
 	if st.AIVisionDetail, err = str("ai_vision_detail"); err != nil {
 		return err
 	}
-	if st.AIImageModel, err = str("ai_image_model"); err != nil {
-		return err
-	}
-	if st.AIImageBaseURL, err = str("ai_image_base_url"); err != nil {
-		return err
-	}
-	if st.AIImageAPIKey, err = str("ai_image_api_key"); err != nil {
-		return err
-	}
-	if st.AIImageSize, err = str("ai_image_size"); err != nil {
-		return err
-	}
 	// 未写入过时默认开启图片视觉审核。
 	if raw, err := get("ai_vision_enabled"); err != nil {
 		return err
@@ -1076,11 +1043,6 @@ func (s *Store) loadAISettings(st *Settings) error {
 		{"ai_max_image_mb", &st.AIMaxImageMB, 5},
 		{"ai_concurrency", &st.AIConcurrency, 6},
 		{"ai_queue_timeout_seconds", &st.AIQueueTimeout, 20},
-		{"ai_image_timeout_seconds", &st.AIImageTimeoutSeconds, 60},
-		{"ai_chat_daily_limit", &st.AIChatDailyLimit, 200},
-		{"ai_chat_cooldown_seconds", &st.AIChatCooldownSeconds, 5},
-		{"ai_chat_max_reply_chars", &st.AIChatMaxReplyChars, 500},
-		{"ai_chat_max_input_chars", &st.AIChatMaxInputChars, 500},
 	}
 	for _, item := range ints {
 		raw, err := get(item.key)
@@ -1138,39 +1100,6 @@ func (s *Store) loadAISettings(st *Settings) error {
 	if st.AIQueueTimeout <= 0 {
 		st.AIQueueTimeout = 20
 	}
-	if st.AIImageSize == "" {
-		st.AIImageSize = "1024x1024"
-	}
-	if st.AIImageTimeoutSeconds <= 0 {
-		st.AIImageTimeoutSeconds = 60
-	}
-	if st.AIImageTimeoutSeconds > 300 {
-		st.AIImageTimeoutSeconds = 300
-	}
-	if st.AIChatDailyLimit <= 0 {
-		st.AIChatDailyLimit = 200
-	}
-	if st.AIChatDailyLimit > 100000 {
-		st.AIChatDailyLimit = 100000
-	}
-	if st.AIChatCooldownSeconds <= 0 {
-		st.AIChatCooldownSeconds = 5
-	}
-	if st.AIChatCooldownSeconds > 3600 {
-		st.AIChatCooldownSeconds = 3600
-	}
-	if st.AIChatMaxReplyChars <= 0 {
-		st.AIChatMaxReplyChars = 500
-	}
-	if st.AIChatMaxReplyChars > 2000 {
-		st.AIChatMaxReplyChars = 2000
-	}
-	if st.AIChatMaxInputChars <= 0 {
-		st.AIChatMaxInputChars = 500
-	}
-	if st.AIChatMaxInputChars > 4000 {
-		st.AIChatMaxInputChars = 4000
-	}
 	return nil
 }
 
@@ -1213,15 +1142,6 @@ func (s *Store) SaveSettings(st Settings) error {
 		{"ai_max_image_mb", strconv.Itoa(st.AIMaxImageMB)},
 		{"ai_concurrency", strconv.Itoa(st.AIConcurrency)},
 		{"ai_queue_timeout_seconds", strconv.Itoa(st.AIQueueTimeout)},
-		{"ai_image_model", st.AIImageModel},
-		{"ai_image_base_url", st.AIImageBaseURL},
-		{"ai_image_api_key", st.AIImageAPIKey},
-		{"ai_image_size", st.AIImageSize},
-		{"ai_image_timeout_seconds", strconv.Itoa(st.AIImageTimeoutSeconds)},
-		{"ai_chat_daily_limit", strconv.Itoa(st.AIChatDailyLimit)},
-		{"ai_chat_cooldown_seconds", strconv.Itoa(st.AIChatCooldownSeconds)},
-		{"ai_chat_max_reply_chars", strconv.Itoa(st.AIChatMaxReplyChars)},
-		{"ai_chat_max_input_chars", strconv.Itoa(st.AIChatMaxInputChars)},
 		{"ai_headers", string(headersRaw)},
 	}
 	for _, item := range kv {

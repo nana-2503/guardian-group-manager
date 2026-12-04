@@ -35,7 +35,6 @@ export async function saveGroup(group: GroupConfig, patch: Partial<GroupInput>):
     image_check: group.image_check,
     video_check: group.video_check,
     ai_check: group.ai_check,
-    reply_mode: group.reply_mode ?? "off",
     nickname_check: group.nickname_check,
     flood_check: group.flood_check,
     flood_window_seconds: group.flood_window_seconds,

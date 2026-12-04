@@ -33,7 +33,6 @@ func TestGroupRoundTrip(t *testing.T) {
 	g.BlockLinks = true
 	g.ExemptAdmins = false
 	g.ExemptMembers = []string{"MEMBER_OPENID_A", "MEMBER_OPENID_B"}
-	g.ReplyMode = "mention"
 	if err := st.UpdateGroup(g); err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -47,9 +46,6 @@ func TestGroupRoundTrip(t *testing.T) {
 	}
 	if got.Name != "测试群" || !got.BlockLinks || got.ExemptAdmins || got.MessageMode != "all" {
 		t.Errorf("got = %+v", got)
-	}
-	if got.ReplyMode != "mention" {
-		t.Errorf("reply mode = %q", got.ReplyMode)
 	}
 	if len(got.ExemptMembers) != 2 || got.ExemptMembers[1] != "MEMBER_OPENID_B" {
 		t.Errorf("exempt = %v", got.ExemptMembers)
@@ -210,19 +206,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 		t.Errorf("default whitelist = %#v", stored.LinkWhitelist)
 	}
 
-	in := Settings{
-		LinkWhitelist:         []string{"qq.com", "docs.python.org"},
-		LinkNotice:            "请遵守群规",
-		AIMinConfidence:       0.9,
-		AIImageModel:          "gpt-image-1",
-		AIImageBaseURL:        "https://api.openai.com/v1",
-		AIImageAPIKey:         "sk-image",
-		AIImageSize:           "1024x1024",
-		AIChatDailyLimit:      321,
-		AIChatCooldownSeconds: 7,
-		AIChatMaxReplyChars:   450,
-		AIChatMaxInputChars:   600,
-	}
+	in := Settings{LinkWhitelist: []string{"qq.com", "docs.python.org"}, LinkNotice: "请遵守群规", AIMinConfidence: 0.9}
 	if err := st.SaveSettings(in); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -232,12 +216,6 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 	if len(got.LinkWhitelist) != 2 || got.LinkNotice != "请遵守群规" || got.AIMinConfidence != 0.9 {
 		t.Errorf("settings = %+v", got)
-	}
-	if got.AIImageModel != "gpt-image-1" || got.AIImageBaseURL != "https://api.openai.com/v1" ||
-		got.AIImageAPIKey != "sk-image" || got.AIImageSize != "1024x1024" ||
-		got.AIChatDailyLimit != 321 || got.AIChatCooldownSeconds != 7 ||
-		got.AIChatMaxReplyChars != 450 || got.AIChatMaxInputChars != 600 {
-		t.Errorf("chat settings = %+v", got)
 	}
 
 	if err := st.SaveSettings(Settings{}); err != nil {

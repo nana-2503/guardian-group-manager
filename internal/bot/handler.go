@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -17,20 +16,12 @@ import (
 	"groupguard/internal/store"
 )
 
-var (
-	chatCodeBlockRe = regexp.MustCompile("(?s)```.*?```")
-	chatMdLinkRe    = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
-	chatURLRe       = regexp.MustCompile(`(?i)(?:https?://|www\.)\S+`)
-	chatMentionRe   = regexp.MustCompile(`<@!?[^>]+>`)
-)
-
 type ModeratorAPI interface {
 	DeleteGroupMessage(ctx context.Context, groupOpenID, messageID string) error
 	SetMemberMute(ctx context.Context, groupOpenID, memberOpenID string, until time.Time) error
 	KickGroupMember(ctx context.Context, groupOpenID, memberOpenID string) error
 	SendGroupMessage(ctx context.Context, groupOpenID, content, replyTo string) error
 	SendGroupMarkdown(ctx context.Context, groupOpenID, content, replyTo string) error
-	SendGroupImage(ctx context.Context, groupOpenID string, image []byte, filename, replyTo string, sequence int) error
 }
 
 type ImageRecognizer interface {
@@ -66,9 +57,6 @@ type Handler struct {
 
 	seenMu sync.Mutex
 	seen   map[string]time.Time
-
-	chatMu   sync.Mutex
-	chatLast map[string]time.Time
 }
 
 func NewHandler(st *store.Store, engine *rules.Engine, api ModeratorAPI, log *slog.Logger) *Handler {
@@ -87,7 +75,6 @@ func NewHandler(st *store.Store, engine *rules.Engine, api ModeratorAPI, log *sl
 
 		nickChecked: make(map[string]nicknameState),
 		flood:       make(map[string][]time.Time),
-		chatLast:    make(map[string]time.Time),
 	}
 }
 
@@ -165,23 +152,10 @@ func (h *Handler) HandleGroupMessage(ev qq.GroupMessage) {
 	if !group.Enabled {
 		return
 	}
-
-	settings, err := h.store.GetSettings()
-	if err != nil {
-		h.log.Warn("读取全局设置失败", "err", err)
-	}
-	replyWanted := h.shouldReply(ev, group)
-
 	if group.ExemptAdmins && (ev.Author.MemberRole == "owner" || ev.Author.MemberRole == "admin") {
-		if replyWanted {
-			h.replyChat(ev, group, settings)
-		}
 		return
 	}
 	if isExempt(group.ExemptMembers, ev.Author.MemberOpenID) {
-		if replyWanted {
-			h.replyChat(ev, group, settings)
-		}
 		return
 	}
 
@@ -191,9 +165,14 @@ func (h *Handler) HandleGroupMessage(ev qq.GroupMessage) {
 		return
 	}
 
+	settings, err := h.store.GetSettings()
+	if err != nil {
+		h.log.Warn("读取全局设置失败", "err", err)
+	}
+
 	// 刷屏检测：窗口内消息数达到上限后自动禁言。
-	if group.FloodCheck && h.checkFlood(ev, group) {
-		return
+	if group.FloodCheck {
+		h.checkFlood(ev, group)
 	}
 
 	// 群昵称检测：昵称为空时用 QQ 昵称，命中后按群处置方式处理。
@@ -203,21 +182,17 @@ func (h *Handler) HandleGroupMessage(ev qq.GroupMessage) {
 
 	// 群开启 AI 检测后，全部内容优先交给模型；本地规则只在 AI 调用失败时兜底。
 	if group.AICheck {
-		h.moderateAI(ev, group, settings, replyWanted)
+		h.moderateAI(ev, group, settings)
 		return
 	}
-	if !h.moderateLocal(ev, group, settings, true, true) && replyWanted {
-		h.replyChat(ev, group, settings)
-	}
+	h.moderateLocal(ev, group, settings, true, true)
 }
 
 // moderateAI 优先用大模型完成文本与图片检测；调用失败的部分再用本地规则兜底。
 // 异步执行并排队等待并发名额，避免突发消息被直接丢弃。
-func (h *Handler) moderateAI(ev qq.GroupMessage, group store.GroupConfig, settings store.Settings, replyWanted bool) {
+func (h *Handler) moderateAI(ev qq.GroupMessage, group store.GroupConfig, settings store.Settings) {
 	if h.ai == nil || !h.ai.Enabled() {
-		if !h.moderateLocal(ev, group, settings, true, true) && replyWanted {
-			h.replyChat(ev, group, settings)
-		}
+		h.moderateLocal(ev, group, settings, true, true)
 		return
 	}
 	if settings.AIConcurrency > 0 {
@@ -233,9 +208,7 @@ func (h *Handler) moderateAI(ev qq.GroupMessage, group store.GroupConfig, settin
 		defer cancelQueue()
 		if !h.aiLim.Acquire(queueCtx) {
 			h.log.Warn("AI 审核排队超时，改用本地规则", "group", ev.GroupOpenID)
-			if !h.moderateLocal(ev, group, settings, true, true) && replyWanted {
-				h.replyChat(ev, group, settings)
-			}
+			h.moderateLocal(ev, group, settings, true, true)
 			return
 		}
 		defer h.aiLim.Release()
@@ -340,14 +313,9 @@ func (h *Handler) moderateAI(ev qq.GroupMessage, group store.GroupConfig, settin
 		}
 
 		if !textFailed && !imageFailed && !videoFailed {
-			if replyWanted {
-				h.replyChat(ev, group, settings)
-			}
 			return
 		}
-		if !h.moderateLocal(ev, group, settings, textFailed, imageFailed || videoFailed) && replyWanted {
-			h.replyChat(ev, group, settings)
-		}
+		h.moderateLocal(ev, group, settings, textFailed, imageFailed || videoFailed)
 	}()
 }
 
@@ -389,145 +357,13 @@ func (h *Handler) recordAIViolation(ev qq.GroupMessage, group store.GroupConfig,
 	}
 }
 
-// shouldReply 判断当前消息是否触发群聊助手。
-func (h *Handler) shouldReply(ev qq.GroupMessage, group store.GroupConfig) bool {
-	if !group.Enabled || h.ai == nil || !h.ai.Enabled() {
-		return false
-	}
-	switch group.ReplyMode {
-	case "all":
-		return true
-	case "mention":
-		return ev.EventType == qq.EventGroupAtMessage || ev.MentionedBot()
-	default:
-		return false
-	}
-}
-
-func chatInputText(ev qq.GroupMessage) string {
-	text := chatMentionRe.ReplaceAllString(ev.ModerationText(), " ")
-	return strings.TrimSpace(text)
-}
-
-// cleanChatReply 去掉代码块、链接等不适合直接发到群里的内容。
-func cleanChatReply(text string) string {
-	text = chatCodeBlockRe.ReplaceAllString(text, "")
-	text = chatMdLinkRe.ReplaceAllString(text, "$1")
-	text = chatURLRe.ReplaceAllString(text, "")
-	for _, link := range rules.DetectLinks(text) {
-		text = strings.ReplaceAll(text, link, "")
-	}
-	text = strings.ReplaceAll(text, "`", "")
-	text = strings.TrimSpace(text)
-	if len([]rune(text)) > 1200 {
-		text = string([]rune(text)[:1200])
-	}
-	return text
-}
-
-func (h *Handler) allowChat(ev qq.GroupMessage, settings store.Settings) bool {
-	cooldown := settings.AIChatCooldownSeconds
-	if cooldown <= 0 {
-		return true
-	}
-	key := ev.GroupOpenID + "|" + ev.Author.MemberOpenID
-	now := time.Now()
-	h.chatMu.Lock()
-	defer h.chatMu.Unlock()
-	if last, ok := h.chatLast[key]; ok && now.Sub(last) < time.Duration(cooldown)*time.Second {
-		return false
-	}
-	h.chatLast[key] = now
-	if len(h.chatLast) > 4096 {
-		for k, at := range h.chatLast {
-			if now.Sub(at) > 24*time.Hour {
-				delete(h.chatLast, k)
-			}
-		}
-	}
-	return true
-}
-
-// replyChat 在后台生成并发送群聊回复，不阻塞消息处理。
-// 模型没有工具权限，只能返回文本和图片提示词。
-func (h *Handler) replyChat(ev qq.GroupMessage, group store.GroupConfig, settings store.Settings) {
-	if h.ai == nil || !h.ai.Enabled() {
-		return
-	}
-	input := chatInputText(ev)
-	if input == "" {
-		return
-	}
-	if !h.allowChat(ev, settings) {
-		return
-	}
-
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-		defer cancel()
-
-		result, _, err := h.ai.Chat(ctx, input)
-		if err != nil {
-			if !errors.Is(err, ai.ErrDisabled) {
-				h.log.Warn("群聊助手生成回复失败", "group", ev.GroupOpenID, "err", err)
-			}
-			return
-		}
-		reply := cleanChatReply(result.Reply)
-		imagePrompt := strings.TrimSpace(result.ImagePrompt)
-
-		if imagePrompt != "" {
-			if !h.ai.ImageEnabled() {
-				if reply == "" {
-					reply = "图片生成功能暂未开启。"
-				}
-				h.sendChatText(ctx, ev, reply)
-				return
-			}
-			image, mime, _, err := h.ai.GenerateImage(ctx, imagePrompt)
-			if err != nil {
-				h.log.Warn("群聊助手生成图片失败", "group", ev.GroupOpenID, "err", err)
-				if reply == "" {
-					reply = "图片生成失败，请稍后再试。"
-				}
-				h.sendChatText(ctx, ev, reply)
-				return
-			}
-			if reply != "" {
-				h.sendChatText(ctx, ev, reply)
-			}
-			filename := "image.png"
-			if strings.Contains(strings.ToLower(mime), "jpeg") {
-				filename = "image.jpg"
-			}
-			if err := h.api.SendGroupImage(ctx, ev.GroupOpenID, image, filename, ev.ID, 2); err != nil {
-				h.log.Warn("群聊助手发送图片失败", "group", ev.GroupOpenID, "err", err)
-			}
-			return
-		}
-
-		if reply != "" {
-			h.sendChatText(ctx, ev, reply)
-		}
-	}()
-}
-
-func (h *Handler) sendChatText(ctx context.Context, ev qq.GroupMessage, text string) {
-	if text == "" {
-		return
-	}
-	if err := h.api.SendGroupMessage(ctx, ev.GroupOpenID, text, ev.ID); err != nil {
-		h.log.Warn("群聊助手发送文本失败", "group", ev.GroupOpenID, "err", err)
-	}
-}
-
 // moderateLocal 是本地检测流程：链接拦截、关键词、图片 OCR。
 // checkText / checkImage 用于 AI 失败后的部分兜底。
-func (h *Handler) moderateLocal(ev qq.GroupMessage, group store.GroupConfig, settings store.Settings, checkText, checkImage bool) bool {
+func (h *Handler) moderateLocal(ev qq.GroupMessage, group store.GroupConfig, settings store.Settings, checkText, checkImage bool) {
 	if checkText && group.BlockLinks {
 		if links := rules.FindBlockedLinks(ev.LinkText(), settings.LinkWhitelist); len(links) > 0 {
 			h.handleViolation(ev, group, "link", strings.Join(links, " , "), "recall", settings.LinkNotice, 0)
-			return true
+			return
 		}
 	}
 
@@ -539,14 +375,13 @@ func (h *Handler) moderateLocal(ev qq.GroupMessage, group store.GroupConfig, set
 				action = "recall"
 			}
 			h.handleViolation(ev, group, "keyword", ruleDetail(rule), action, rule.Notice, rule.MuteSeconds)
-			return true
+			return
 		}
 	}
 
 	if checkImage && h.shouldCheckImageLocal(group, ev) {
-		return h.checkImageLocal(ev, group, settings)
+		h.checkImageLocal(ev, group, settings)
 	}
-	return false
 }
 
 // shouldCheckImageLocal 本地 OCR 的前置条件：逐群图片开关 + 消息带图/视频 + OCR 可用。
@@ -559,7 +394,7 @@ func (h *Handler) shouldCheckImageLocal(group store.GroupConfig, ev qq.GroupMess
 
 // checkImageLocal 用本地 OCR 识别图片文字，命中链接或关键词规则则按图片动作处置。
 // 最多处理 2 张图片；视频只取首帧。
-func (h *Handler) checkImageLocal(ev qq.GroupMessage, group store.GroupConfig, settings store.Settings) bool {
+func (h *Handler) checkImageLocal(ev qq.GroupMessage, group store.GroupConfig, settings store.Settings) {
 	urls := ev.ImageURLs()
 	if len(urls) > 2 {
 		urls = urls[:2]
@@ -573,22 +408,22 @@ func (h *Handler) checkImageLocal(ev qq.GroupMessage, group store.GroupConfig, s
 			continue
 		}
 		if h.checkImageBytes(ctx, ev, group, settings, data, "image", "图片") {
-			return true
+			return
 		}
 	}
 	if !ev.HasVideo() || h.videoFrames == nil {
-		return false
+		return
 	}
 	videos := ev.VideoURLs()
 	if len(videos) == 0 {
-		return false
+		return
 	}
 	frame, _, err := h.videoFrames.FirstFrame(ctx, videos[0])
 	if err != nil {
 		h.log.Warn("视频截帧失败，已放行", "group", ev.GroupOpenID, "err", err)
-		return false
+		return
 	}
-	return h.checkImageBytes(ctx, ev, group, settings, frame, "video", "视频首帧")
+	h.checkImageBytes(ctx, ev, group, settings, frame, "video", "视频首帧")
 }
 
 // checkImageBytes 对图片或视频首帧做 OCR，命中时按给定 kind 记录日志。

@@ -11,14 +11,14 @@ import (
 
 // checkFlood 按群配置统计成员在窗口内的消息数，达到上限后禁言。
 // 统计在内存中完成，触发后清空该成员的计数，避免连续重复禁言。
-func (h *Handler) checkFlood(ev qq.GroupMessage, group store.GroupConfig) bool {
+func (h *Handler) checkFlood(ev qq.GroupMessage, group store.GroupConfig) {
 	if !group.FloodCheck || ev.Author.MemberOpenID == "" {
-		return false
+		return
 	}
 	window := time.Duration(group.FloodWindowSeconds) * time.Second
 	maxMessages := group.FloodMaxMessages
 	if window <= 0 || maxMessages < 2 {
-		return false
+		return
 	}
 
 	now := time.Now()
@@ -36,14 +36,13 @@ func (h *Handler) checkFlood(ev qq.GroupMessage, group store.GroupConfig) bool {
 		h.flood[key] = list
 		h.pruneFloodLocked(now)
 		h.floodMu.Unlock()
-		return false
+		return
 	}
 	delete(h.flood, key)
 	count := len(list)
 	h.floodMu.Unlock()
 
 	go h.muteForFlood(ev, group, count, now)
-	return true
 }
 
 // pruneFloodLocked 清理长期没有消息的成员记录；调用方需持有锁。

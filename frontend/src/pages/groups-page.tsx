@@ -15,7 +15,6 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { PageHeader } from "@/components/page-header"
-import { SelectField } from "@/components/select-field"
 import { ModeBadge } from "@/components/status-badge"
 import {
   GroupCommandDialog,
@@ -91,23 +90,6 @@ export function GroupsPage() {
       const saved = await saveGroup(group, { [key]: value } as Partial<GroupInput>)
       replaceGroup(saved)
       toast.success("已保存")
-    } catch (err) {
-      setGroups(previous)
-      toast.error(errorMessage(err))
-    }
-  }
-
-  async function setReplyMode(group: GroupConfig, value: "off" | "mention" | "all") {
-    const previous = groups
-    setGroups((prev) =>
-      prev.map((item) =>
-        item.group_id === group.group_id ? { ...item, reply_mode: value } : item,
-      ),
-    )
-    try {
-      const saved = await saveGroup(group, { reply_mode: value })
-      replaceGroup(saved)
-      toast.success("群聊助手设置已保存")
     } catch (err) {
       setGroups(previous)
       toast.error(errorMessage(err))
@@ -205,24 +187,6 @@ export function GroupsPage() {
                     />
                   </label>
                 ))}
-              </div>
-
-              <div className="flex flex-col gap-2 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">群聊助手</p>
-                  <p className="text-xs text-muted-foreground">
-                    AI 只回复文字或生成图片，不执行代码、不查询服务器信息。
-                  </p>
-                </div>
-                <SelectField
-                  items={{ off: "关闭", mention: "仅 @ 机器人", all: "所有消息" }}
-                  value={group.reply_mode || "off"}
-                  onValueChange={(value) =>
-                    void setReplyMode(group, value as "off" | "mention" | "all")
-                  }
-                  ariaLabel={`${group.name || group.group_id} 群聊助手`}
-                  className="w-full sm:w-44"
-                />
               </div>
 
               <div className="flex flex-wrap gap-2">
