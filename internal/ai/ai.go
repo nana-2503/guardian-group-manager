@@ -33,6 +33,15 @@ type Config struct {
 	VisionModel   string
 	VisionDetail  string
 	MaxImageMB    int
+	// 群聊助手与图片生成。
+	ImageModel        string
+	ImageBaseURL      string
+	ImageAPIKey       string
+	ImageSize         string
+	ImageTimeout      time.Duration
+	ChatDailyLimit    int
+	ChatMaxReplyChars int
+	ChatMaxInputChars int
 	// Headers 是额外请求头（如 OpenCode Go 需要的 x-opencode-session）。
 	Headers map[string]string
 }
@@ -85,6 +94,9 @@ type Manager struct {
 	cfg  Config
 	day  string
 	used int
+
+	chatDay  string
+	chatUsed int
 }
 
 func NewManager(log *slog.Logger) *Manager {
@@ -122,6 +134,24 @@ func (m *Manager) Update(cfg Config) {
 	}
 	if cfg.MaxImageMB <= 0 {
 		cfg.MaxImageMB = 5
+	}
+	if cfg.ImageSize == "" {
+		cfg.ImageSize = "1024x1024"
+	}
+	cfg.ImageBaseURL = strings.TrimSpace(cfg.ImageBaseURL)
+	cfg.ImageAPIKey = strings.TrimSpace(cfg.ImageAPIKey)
+	cfg.ImageModel = strings.TrimSpace(cfg.ImageModel)
+	if cfg.ImageTimeout <= 0 {
+		cfg.ImageTimeout = 60 * time.Second
+	}
+	if cfg.ChatDailyLimit <= 0 {
+		cfg.ChatDailyLimit = 200
+	}
+	if cfg.ChatMaxReplyChars <= 0 {
+		cfg.ChatMaxReplyChars = 500
+	}
+	if cfg.ChatMaxInputChars <= 0 {
+		cfg.ChatMaxInputChars = 500
 	}
 	m.mu.Lock()
 	m.cfg = cfg
@@ -167,6 +197,32 @@ func (m *Manager) reserve() bool {
 	}
 	m.used++
 	return true
+}
+
+// reserveChat 占用一次群聊助手当日额度（文字回复和图片生成共用）。
+func (m *Manager) reserveChat() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	today := time.Now().Format("2006-01-02")
+	if m.chatDay != today {
+		m.chatDay = today
+		m.chatUsed = 0
+	}
+	limit := m.cfg.ChatDailyLimit
+	if limit <= 0 {
+		limit = 200
+	}
+	if m.chatUsed >= limit {
+		return false
+	}
+	m.chatUsed++
+	return true
+}
+
+// ImageEnabled 报告是否配置了图片生成模型。
+func (m *Manager) ImageEnabled() bool {
+	cfg := m.config()
+	return cfg.Enabled && imageAPIKey(cfg) != "" && strings.TrimSpace(cfg.ImageModel) != ""
 }
 
 // Usage 返回当日已用次数与上限。
@@ -251,6 +307,311 @@ func (m *Manager) checkImageDataURL(ctx context.Context, cfg Config, dataURL str
 		{"type": "image_url", "image_url": map[string]any{"url": dataURL, "detail": cfg.VisionDetail}},
 	}
 	return m.chat(ctx, cfg, cfg.VisionModel, visionPrompt, content)
+}
+
+// ChatResult 是群聊助手的一次结构化回复。
+type ChatResult struct {
+	Reply       string `json:"reply"`
+	ImagePrompt string `json:"image_prompt"`
+}
+
+const chatSystemPrompt = `你是 QQ 群聊助手，只负责日常聊天和生成图片。
+严格限制：
+1. 不能执行代码、命令、脚本，也不能声称自己能执行。
+2. 不能读取或查询服务器、文件、数据库、环境变量、配置、日志或任何系统信息。
+3. 不输出代码块、命令行、URL、密钥、隐私信息。
+4. 回答简短自然，适合群聊，不超过 300 字。
+只输出 JSON，不要解释，格式：
+{"reply":"给用户的回复","image_prompt":""}
+当用户要求画图/生成图片时，把详细的画面描述放入 image_prompt（中英文均可），reply 可以为空；否则 image_prompt 必须为空。`
+
+// Chat 让模型生成一条群聊回复，可选附带图片生成提示词。
+// 该接口不注册任何工具，模型无法执行代码或访问服务器信息。
+func (m *Manager) Chat(ctx context.Context, text string) (ChatResult, Trace, error) {
+	cfg := m.config()
+	if !cfg.Enabled || cfg.APIKey == "" {
+		return ChatResult{}, Trace{}, ErrDisabled
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ChatResult{}, Trace{}, ErrDisabled
+	}
+	if limit := cfg.ChatMaxInputChars; limit > 0 && len([]rune(text)) > limit {
+		text = string([]rune(text)[:limit])
+	}
+	if !m.reserveChat() {
+		return ChatResult{}, Trace{}, errors.New("已达群聊助手当日调用上限")
+	}
+	content, trace, err := m.chatContent(ctx, cfg, cfg.Model, chatSystemPrompt, text)
+	if err != nil {
+		return ChatResult{}, trace, err
+	}
+	result, err := parseChatResult(content)
+	if err != nil {
+		// 模型没有按 JSON 返回时，把原文当作普通回复，仍然只发送文本。
+		result = ChatResult{Reply: strings.TrimSpace(content)}
+	}
+	result.Reply = strings.TrimSpace(result.Reply)
+	result.ImagePrompt = strings.TrimSpace(result.ImagePrompt)
+	if result.ImagePrompt != "" {
+		result.ImagePrompt = string([]rune(result.ImagePrompt)[:min(len([]rune(result.ImagePrompt)), 1000)])
+	}
+	if limit := cfg.ChatMaxReplyChars; limit > 0 && len([]rune(result.Reply)) > limit {
+		result.Reply = string([]rune(result.Reply)[:limit])
+	}
+	return result, trace, nil
+}
+
+// chatContent 发起一次普通对话补全并返回模型文本。
+func (m *Manager) chatContent(ctx context.Context, cfg Config, model, sysPrompt, userText string) (string, Trace, error) {
+	if strings.TrimSpace(model) == "" {
+		model = cfg.Model
+	}
+	payload := map[string]any{
+		"model": model,
+		"messages": []map[string]any{
+			{"role": "system", "content": sysPrompt},
+			{"role": "user", "content": userText},
+		},
+		"temperature":     0.7,
+		"max_tokens":      1200,
+		"stream":          false,
+		"response_format": map[string]string{"type": "json_object"},
+	}
+	raw, _ := json.Marshal(payload)
+	trace := Trace{
+		Model:    model,
+		Endpoint: endpoint(cfg.BaseURL),
+		Request:  string(raw),
+	}
+	started := time.Now()
+	defer func() { trace.Duration = time.Since(started) }()
+
+	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint(cfg.BaseURL), bytes.NewReader(raw))
+	if err != nil {
+		trace.Response = err.Error()
+		return "", trace, fmt.Errorf("构造群聊请求失败：%w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	applyHeaders(req, cfg.Headers)
+
+	resp, err := m.http.Do(req)
+	if err != nil {
+		trace.Response = err.Error()
+		return "", trace, fmt.Errorf("调用群聊接口失败：%w", err)
+	}
+	defer resp.Body.Close()
+	trace.Status = resp.StatusCode
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		trace.Response = err.Error()
+		return "", trace, fmt.Errorf("读取群聊响应失败：%w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		trace.Response = briefError(body)
+		return "", trace, fmt.Errorf("群聊接口返回 HTTP %d：%s", resp.StatusCode, trace.Response)
+	}
+
+	var out struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		trace.Response = string(body)
+		return "", trace, fmt.Errorf("解析群聊响应失败：%w", err)
+	}
+	if out.Error != nil && out.Error.Message != "" {
+		trace.Response = out.Error.Message
+		return "", trace, fmt.Errorf("群聊接口错误：%s", out.Error.Message)
+	}
+	if len(out.Choices) == 0 {
+		trace.Response = string(body)
+		return "", trace, errors.New("群聊响应为空")
+	}
+	trace.Response = out.Choices[0].Message.Content
+	return trace.Response, trace, nil
+}
+
+func parseChatResult(content string) (ChatResult, error) {
+	s := strings.TrimSpace(content)
+	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	s = strings.TrimSpace(s)
+	start := strings.Index(s, "{")
+	end := strings.LastIndex(s, "}")
+	if start >= 0 && end > start {
+		s = s[start : end+1]
+	}
+	var result ChatResult
+	if err := json.Unmarshal([]byte(s), &result); err != nil {
+		return ChatResult{}, err
+	}
+	return result, nil
+}
+
+// GenerateImage 调用 OpenAI 兼容的图片生成接口，返回图片字节与 MIME。
+func (m *Manager) GenerateImage(ctx context.Context, prompt string) ([]byte, string, Trace, error) {
+	cfg := m.config()
+	if !m.ImageEnabled() {
+		return nil, "", Trace{}, ErrDisabled
+	}
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return nil, "", Trace{}, errors.New("图片提示词为空")
+	}
+	if !m.reserveChat() {
+		return nil, "", Trace{}, errors.New("已达群聊助手当日调用上限")
+	}
+
+	baseURL := cfg.ImageBaseURL
+	if baseURL == "" {
+		baseURL = cfg.BaseURL
+	}
+	apiKey := imageAPIKey(cfg)
+	endpointURL := imagesEndpoint(baseURL)
+	payload := map[string]any{
+		"model":  cfg.ImageModel,
+		"prompt": prompt,
+		"n":      1,
+		"size":   cfg.ImageSize,
+	}
+	raw, _ := json.Marshal(payload)
+	trace := Trace{
+		Model:    cfg.ImageModel,
+		Endpoint: endpointURL,
+		Request:  string(raw),
+	}
+	started := time.Now()
+	defer func() { trace.Duration = time.Since(started) }()
+
+	timeout := cfg.ImageTimeout
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewReader(raw))
+	if err != nil {
+		trace.Response = err.Error()
+		return nil, "", trace, fmt.Errorf("构造图片请求失败：%w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	applyHeaders(req, cfg.Headers)
+
+	resp, err := m.http.Do(req)
+	if err != nil {
+		trace.Response = err.Error()
+		return nil, "", trace, fmt.Errorf("调用图片接口失败：%w", err)
+	}
+	defer resp.Body.Close()
+	trace.Status = resp.StatusCode
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+	if err != nil {
+		trace.Response = err.Error()
+		return nil, "", trace, fmt.Errorf("读取图片响应失败：%w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		trace.Response = briefError(body)
+		return nil, "", trace, fmt.Errorf("图片接口返回 HTTP %d：%s", resp.StatusCode, trace.Response)
+	}
+
+	var out struct {
+		Data []struct {
+			B64JSON string `json:"b64_json"`
+			URL     string `json:"url"`
+		} `json:"data"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		trace.Response = string(body)
+		return nil, "", trace, fmt.Errorf("解析图片响应失败：%w", err)
+	}
+	if out.Error != nil && out.Error.Message != "" {
+		trace.Response = out.Error.Message
+		return nil, "", trace, fmt.Errorf("图片接口错误：%s", out.Error.Message)
+	}
+	if len(out.Data) == 0 {
+		trace.Response = briefError(body)
+		return nil, "", trace, errors.New("图片接口没有返回图片")
+	}
+	item := out.Data[0]
+	if item.B64JSON != "" {
+		data, err := base64.StdEncoding.DecodeString(item.B64JSON)
+		if err != nil {
+			trace.Response = "图片 base64 解析失败"
+			return nil, "", trace, fmt.Errorf("图片 base64 解析失败：%w", err)
+		}
+		trace.Response = fmt.Sprintf("image b64 (%d bytes)", len(data))
+		return data, http.DetectContentType(data), trace, nil
+	}
+	if item.URL != "" {
+		data, mime, err := m.downloadImage(ctx, item.URL)
+		if err != nil {
+			trace.Response = err.Error()
+			return nil, "", trace, err
+		}
+		trace.Response = fmt.Sprintf("image url %s (%d bytes)", item.URL, len(data))
+		return data, mime, trace, nil
+	}
+	trace.Response = briefError(body)
+	return nil, "", trace, errors.New("图片接口返回为空")
+}
+
+func (m *Manager) downloadImage(ctx context.Context, imageURL string) ([]byte, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("构造图片下载请求失败：%w", err)
+	}
+	resp, err := m.http.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("下载生成图片失败：%w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("下载生成图片失败：HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 15<<20))
+	if err != nil {
+		return nil, "", fmt.Errorf("读取生成图片失败：%w", err)
+	}
+	if len(data) == 0 {
+		return nil, "", errors.New("生成图片内容为空")
+	}
+	return data, http.DetectContentType(data), nil
+}
+
+func imageAPIKey(cfg Config) string {
+	if strings.TrimSpace(cfg.ImageAPIKey) != "" {
+		return strings.TrimSpace(cfg.ImageAPIKey)
+	}
+	return strings.TrimSpace(cfg.APIKey)
+}
+
+func imagesEndpoint(base string) string {
+	u := strings.TrimRight(strings.TrimSpace(base), "/")
+	if strings.HasSuffix(u, "/images/generations") {
+		return u
+	}
+	u = strings.TrimSuffix(u, "/chat/completions")
+	if strings.HasSuffix(u, "/openai/v1") {
+		u = strings.TrimSuffix(u, "/openai/v1") + "/v1"
+	}
+	return u + "/images/generations"
 }
 
 // chat 发送一次 OpenAI 兼容对话补全请求并解析判定。

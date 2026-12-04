@@ -499,6 +499,7 @@ type groupInput struct {
 	ImageCheck              bool     `json:"image_check"`
 	VideoCheck              bool     `json:"video_check"`
 	AICheck                 bool     `json:"ai_check"`
+	ReplyMode               string   `json:"reply_mode"`
 	NicknameCheck           bool     `json:"nickname_check"`
 	FloodCheck              bool     `json:"flood_check"`
 	FloodWindowSeconds      int      `json:"flood_window_seconds"`
@@ -560,6 +561,12 @@ func (s *Server) handleGroupUpdate(w http.ResponseWriter, r *http.Request) {
 	existing.ImageCheck = in.ImageCheck
 	existing.VideoCheck = in.VideoCheck
 	existing.AICheck = in.AICheck
+	switch in.ReplyMode {
+	case "mention", "all":
+		existing.ReplyMode = in.ReplyMode
+	default:
+		existing.ReplyMode = "off"
+	}
 	existing.NicknameCheck = in.NicknameCheck
 	floodWindow := in.FloodWindowSeconds
 	if floodWindow <= 0 {
@@ -894,6 +901,52 @@ func sanitizeAISettings(in *store.Settings) error {
 	if in.AIQueueTimeout > 120 {
 		in.AIQueueTimeout = 120
 	}
+	in.AIImageModel = strings.TrimSpace(in.AIImageModel)
+	if len([]rune(in.AIImageModel)) > 64 {
+		return errors.New("图片模型名不能超过 64 字")
+	}
+	in.AIImageBaseURL = strings.TrimSpace(in.AIImageBaseURL)
+	if err := ai.ValidateBaseURL(in.AIImageBaseURL); err != nil {
+		return err
+	}
+	in.AIImageAPIKey = strings.TrimSpace(in.AIImageAPIKey)
+	in.AIImageSize = strings.TrimSpace(in.AIImageSize)
+	if in.AIImageSize == "" {
+		in.AIImageSize = "1024x1024"
+	}
+	if len([]rune(in.AIImageSize)) > 20 {
+		return errors.New("图片尺寸格式不正确")
+	}
+	if in.AIImageTimeoutSeconds <= 0 {
+		in.AIImageTimeoutSeconds = 60
+	}
+	if in.AIImageTimeoutSeconds > 300 {
+		in.AIImageTimeoutSeconds = 300
+	}
+	if in.AIChatDailyLimit <= 0 {
+		in.AIChatDailyLimit = 200
+	}
+	if in.AIChatDailyLimit > 100000 {
+		in.AIChatDailyLimit = 100000
+	}
+	if in.AIChatCooldownSeconds <= 0 {
+		in.AIChatCooldownSeconds = 5
+	}
+	if in.AIChatCooldownSeconds > 3600 {
+		in.AIChatCooldownSeconds = 3600
+	}
+	if in.AIChatMaxReplyChars <= 0 {
+		in.AIChatMaxReplyChars = 500
+	}
+	if in.AIChatMaxReplyChars > 2000 {
+		in.AIChatMaxReplyChars = 2000
+	}
+	if in.AIChatMaxInputChars <= 0 {
+		in.AIChatMaxInputChars = 500
+	}
+	if in.AIChatMaxInputChars > 4000 {
+		in.AIChatMaxInputChars = 4000
+	}
 	headers, err := sanitizeAIHeaders(in.AIHeaders)
 	if err != nil {
 		return err
@@ -953,19 +1006,27 @@ func aiConfig(st store.Settings) ai.Config {
 		}
 	}
 	return ai.Config{
-		Enabled:       true,
-		BaseURL:       st.AIBaseURL,
-		APIKey:        st.AIAPIKey,
-		Model:         st.AIModel,
-		Timeout:       time.Duration(st.AITimeout) * time.Second,
-		MinLength:     st.AIMinLength,
-		MinConfidence: st.AIMinConfidence,
-		DailyLimit:    st.AIDailyLimit,
-		VisionEnabled: st.AIVisionEnabled,
-		VisionModel:   st.AIVisionModel,
-		VisionDetail:  st.AIVisionDetail,
-		MaxImageMB:    st.AIMaxImageMB,
-		Headers:       headers,
+		Enabled:           true,
+		BaseURL:           st.AIBaseURL,
+		APIKey:            st.AIAPIKey,
+		Model:             st.AIModel,
+		Timeout:           time.Duration(st.AITimeout) * time.Second,
+		MinLength:         st.AIMinLength,
+		MinConfidence:     st.AIMinConfidence,
+		DailyLimit:        st.AIDailyLimit,
+		VisionEnabled:     st.AIVisionEnabled,
+		VisionModel:       st.AIVisionModel,
+		VisionDetail:      st.AIVisionDetail,
+		MaxImageMB:        st.AIMaxImageMB,
+		ImageModel:        st.AIImageModel,
+		ImageBaseURL:      st.AIImageBaseURL,
+		ImageAPIKey:       st.AIImageAPIKey,
+		ImageSize:         st.AIImageSize,
+		ImageTimeout:      time.Duration(st.AIImageTimeoutSeconds) * time.Second,
+		ChatDailyLimit:    st.AIChatDailyLimit,
+		ChatMaxReplyChars: st.AIChatMaxReplyChars,
+		ChatMaxInputChars: st.AIChatMaxInputChars,
+		Headers:           headers,
 	}
 }
 

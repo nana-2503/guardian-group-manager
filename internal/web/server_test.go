@@ -196,22 +196,31 @@ func TestSettingsAIFieldsRoundTrip(t *testing.T) {
 	}
 
 	payload := map[string]any{
-		"link_whitelist":     []string{"qq.com"},
-		"link_notice":        "",
-		"ai_base_url":        "https://api.deepseek.com/v1",
-		"ai_api_key":         "sk-test-key",
-		"ai_model":           "deepseek-chat",
-		"ai_timeout_seconds": 8,
-		"ai_min_length":      6,
-		"ai_min_confidence":  0.9,
-		"ai_daily_limit":     50,
-		"ai_action":          "recall",
-		"ai_notice":          "",
-		"ai_mute_seconds":    600,
-		"ai_vision_enabled":  true,
-		"ai_vision_model":    "deepseek-flash",
-		"ai_vision_detail":   "low",
-		"ai_max_image_mb":    5,
+		"link_whitelist":           []string{"qq.com"},
+		"link_notice":              "",
+		"ai_base_url":              "https://api.deepseek.com/v1",
+		"ai_api_key":               "sk-test-key",
+		"ai_model":                 "deepseek-chat",
+		"ai_timeout_seconds":       8,
+		"ai_min_length":            6,
+		"ai_min_confidence":        0.9,
+		"ai_daily_limit":           50,
+		"ai_action":                "recall",
+		"ai_notice":                "",
+		"ai_mute_seconds":          600,
+		"ai_vision_enabled":        true,
+		"ai_vision_model":          "deepseek-flash",
+		"ai_vision_detail":         "low",
+		"ai_max_image_mb":          5,
+		"ai_image_model":           "gpt-image-1",
+		"ai_image_base_url":        "https://api.openai.com/v1",
+		"ai_image_api_key":         "sk-image",
+		"ai_image_size":            "1024x1024",
+		"ai_image_timeout_seconds": 90,
+		"ai_chat_daily_limit":      123,
+		"ai_chat_cooldown_seconds": 9,
+		"ai_chat_max_reply_chars":  300,
+		"ai_chat_max_input_chars":  400,
 	}
 	status, body = doJSONRequest(t, ts, http.MethodPut, "/api/settings", payload)
 	if status != http.StatusOK {
@@ -225,7 +234,12 @@ func TestSettingsAIFieldsRoundTrip(t *testing.T) {
 	if saved.AIAPIKey != "sk-test-key" || saved.AITimeout != 8 ||
 		saved.AIMinLength != 6 || saved.AIMinConfidence != 0.9 || saved.AIDailyLimit != 50 || saved.AIAction != "recall" ||
 		!saved.AIVisionEnabled || saved.AIVisionModel != "deepseek-flash" || saved.AIMaxImageMB != 5 ||
-		saved.AIConcurrency != 6 || saved.AIQueueTimeout != 20 {
+		saved.AIConcurrency != 6 || saved.AIQueueTimeout != 20 ||
+		saved.AIImageModel != "gpt-image-1" || saved.AIImageBaseURL != "https://api.openai.com/v1" ||
+		saved.AIImageAPIKey != "sk-image" || saved.AIImageSize != "1024x1024" ||
+		saved.AIImageTimeoutSeconds != 90 || saved.AIChatDailyLimit != 123 ||
+		saved.AIChatCooldownSeconds != 9 || saved.AIChatMaxReplyChars != 300 ||
+		saved.AIChatMaxInputChars != 400 {
 		t.Errorf("saved = %+v", saved)
 	}
 
@@ -499,6 +513,7 @@ func TestGroupUpdateValidation(t *testing.T) {
 		"enabled":        true,
 		"keyword_check":  true,
 		"block_links":    true,
+		"reply_mode":     "all",
 		"exempt_admins":  false,
 		"exempt_members": []string{"bad id!"},
 	}
@@ -519,6 +534,9 @@ func TestGroupUpdateValidation(t *testing.T) {
 	}
 	if g.Name != "新群名" || !g.BlockLinks || g.ExemptAdmins {
 		t.Errorf("group = %+v", g)
+	}
+	if g.ReplyMode != "all" {
+		t.Errorf("reply mode = %q", g.ReplyMode)
 	}
 	if len(g.ExemptMembers) != 1 || g.ExemptMembers[0] != "MEMBER_OPENID_A" {
 		t.Errorf("exempt members = %v", g.ExemptMembers)

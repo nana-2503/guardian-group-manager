@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -88,6 +89,56 @@ func TestCheckMinConfidence(t *testing.T) {
 	}
 	if !v.IsAd {
 		t.Errorf("threshold 0 should recall anything: %+v", v)
+	}
+}
+
+func TestChatAndImage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/chat/completions":
+			io.WriteString(w, `{"choices":[{"message":{"content":"{\"reply\":\"你好\",\"image_prompt\":\"\"}"}}]}`)
+		case "/images/generations":
+			b64 := base64.StdEncoding.EncodeToString([]byte("fake-image"))
+			io.WriteString(w, `{"data":[{"b64_json":"`+b64+`"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	m := NewManager(nil)
+	m.Update(Config{
+		Enabled: true, BaseURL: srv.URL, APIKey: "sk", Model: "chat-model",
+		Timeout: 5 * time.Second, MinLength: 1,
+		ImageModel: "image-model", ImageSize: "1024x1024", ImageTimeout: 5 * time.Second,
+		ChatDailyLimit: 10, ChatMaxReplyChars: 500, ChatMaxInputChars: 500,
+	})
+
+	result, _, err := m.Chat(context.Background(), "你好")
+	if err != nil {
+		t.Fatalf("chat: %v", err)
+	}
+	if result.Reply != "你好" || result.ImagePrompt != "" {
+		t.Errorf("chat result = %+v", result)
+	}
+
+	data, _, _, err := m.GenerateImage(context.Background(), "一只猫")
+	if err != nil {
+		t.Fatalf("image: %v", err)
+	}
+	if string(data) != "fake-image" {
+		t.Errorf("image data = %q", data)
+	}
+}
+
+func TestChatDisabledAndImageDisabled(t *testing.T) {
+	m := NewManager(nil)
+	m.Update(Config{Enabled: false, APIKey: "sk", Model: "chat"})
+	if _, _, err := m.Chat(context.Background(), "你好"); err != ErrDisabled {
+		t.Errorf("chat disabled err = %v", err)
+	}
+	if _, _, _, err := m.GenerateImage(context.Background(), "猫"); err != ErrDisabled {
+		t.Errorf("image disabled err = %v", err)
 	}
 }
 

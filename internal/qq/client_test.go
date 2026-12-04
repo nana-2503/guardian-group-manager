@@ -2,6 +2,7 @@ package qq
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -206,6 +207,59 @@ func TestClientAPIs(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&tokenCalls); got != 1 {
 		t.Errorf("token calls = %d, want 1 (cached)", got)
+	}
+}
+
+func TestSendGroupImage(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/app/getAppAccessToken", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"access_token":"TOKEN1","expires_in":"7200"}`)
+	})
+	var uploaded bool
+	mux.HandleFunc("/v2/groups/G1/files", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			FileType int    `json:"file_type"`
+			FileName string `json:"file_name"`
+			FileData string `json:"file_data"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode upload: %v", err)
+		}
+		if body.FileType != 1 || body.FileName == "" {
+			t.Errorf("upload body = %+v", body)
+		}
+		if body.FileData != base64.StdEncoding.EncodeToString([]byte("img")) {
+			t.Errorf("file_data = %q", body.FileData)
+		}
+		uploaded = true
+		io.WriteString(w, `{"file_info":"FI1"}`)
+	})
+	var sent bool
+	mux.HandleFunc("/v2/groups/G1/messages", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			MsgType int    `json:"msg_type"`
+			MsgID   string `json:"msg_id"`
+			MsgSeq  int    `json:"msg_seq"`
+			Media   struct {
+				FileInfo string `json:"file_info"`
+			} `json:"media"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode message: %v", err)
+		}
+		if body.MsgType != 7 || body.Media.FileInfo != "FI1" || body.MsgID != "M1" || body.MsgSeq != 2 {
+			t.Errorf("message body = %+v", body)
+		}
+		sent = true
+		io.WriteString(w, `{}`)
+	})
+
+	c, _ := testClient(t, mux)
+	if err := c.SendGroupImage(context.Background(), "G1", []byte("img"), "M1", 2); err != nil {
+		t.Fatalf("send image: %v", err)
+	}
+	if !uploaded || !sent {
+		t.Errorf("uploaded=%v sent=%v", uploaded, sent)
 	}
 }
 
