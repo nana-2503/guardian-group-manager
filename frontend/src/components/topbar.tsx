@@ -3,6 +3,7 @@ import {
   ExternalLink,
   LogOut,
   RefreshCw,
+  ShieldCheck,
   UserRound,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -45,7 +46,15 @@ export function Topbar({
 
   return (
     <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b bg-card px-3 sm:px-5">
-      <div className="min-w-0">
+      <div className="flex min-w-0 items-center gap-2 md:hidden">
+        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-[#4c6fff] to-[#3350e0] text-white shadow-sm shadow-primary/20">
+          <ShieldCheck className="size-4" />
+        </span>
+        <span className="truncate font-heading text-sm font-semibold tracking-tight">
+          守护者群管
+        </span>
+      </div>
+      <div className="hidden min-w-0 md:block">
         <p className="text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
           管理后台
         </p>
