@@ -499,6 +499,7 @@ type groupInput struct {
 	ImageCheck              bool     `json:"image_check"`
 	VideoCheck              bool     `json:"video_check"`
 	GroupCardCheck          bool     `json:"group_card_check"`
+	QzoneCheck              bool     `json:"qzone_check"`
 	AICheck                 bool     `json:"ai_check"`
 	NicknameCheck           bool     `json:"nickname_check"`
 	FloodCheck              bool     `json:"flood_check"`
@@ -561,6 +562,7 @@ func (s *Server) handleGroupUpdate(w http.ResponseWriter, r *http.Request) {
 	existing.ImageCheck = in.ImageCheck
 	existing.VideoCheck = in.VideoCheck
 	existing.GroupCardCheck = in.GroupCardCheck
+	existing.QzoneCheck = in.QzoneCheck
 	existing.AICheck = in.AICheck
 	existing.NicknameCheck = in.NicknameCheck
 	floodWindow := in.FloodWindowSeconds

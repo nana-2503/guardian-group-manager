@@ -28,6 +28,9 @@ func TestGroupRoundTrip(t *testing.T) {
 	if !g.GroupCardCheck {
 		t.Error("group card check should be enabled by default")
 	}
+	if !g.QzoneCheck {
+		t.Error("qzone check should be enabled by default")
+	}
 	if g.MessageMode != "mention" {
 		t.Errorf("mode = %q", g.MessageMode)
 	}
@@ -36,6 +39,7 @@ func TestGroupRoundTrip(t *testing.T) {
 	g.BlockLinks = true
 	g.ExemptAdmins = false
 	g.GroupCardCheck = false
+	g.QzoneCheck = false
 	g.ExemptMembers = []string{"MEMBER_OPENID_A", "MEMBER_OPENID_B"}
 	if err := st.UpdateGroup(g); err != nil {
 		t.Fatalf("update: %v", err)
@@ -53,6 +57,9 @@ func TestGroupRoundTrip(t *testing.T) {
 	}
 	if got.GroupCardCheck {
 		t.Error("group card check should stay disabled after update")
+	}
+	if got.QzoneCheck {
+		t.Error("qzone check should stay disabled after update")
 	}
 	if len(got.ExemptMembers) != 2 || got.ExemptMembers[1] != "MEMBER_OPENID_B" {
 		t.Errorf("exempt = %v", got.ExemptMembers)

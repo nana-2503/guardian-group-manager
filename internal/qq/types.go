@@ -204,6 +204,63 @@ func (a *ARKData) GroupCardInfo() (name, uin string) {
 	return strings.TrimSpace(name), uin
 }
 
+// IsQzoneShare 报告卡片是否为 QQ 空间分享（说说、相册、动态、访客等）。
+// 当前群的“群相册”不算外部空间引流，避免误伤群内相册。
+func (a *ARKData) IsQzoneShare() bool {
+	if a == nil {
+		return false
+	}
+	tag := strings.ToLower(a.fieldString("tag"))
+	title := strings.ToLower(a.fieldString("title"))
+	if strings.Contains(tag, "群相册") || strings.Contains(title, "群相册") {
+		return false
+	}
+	jump := strings.ToLower(strings.Join([]string{
+		a.JumpURL(), a.fieldString("pc_jump_url"), a.fieldString("legacy_url"),
+	}, "\n"))
+	if strings.Contains(jump, "groupalbum") || strings.Contains(jump, "groupphoto") {
+		return false
+	}
+
+	markers := strings.ToLower(strings.Join([]string{
+		a.Prompt, a.ArkName, tag, title,
+		a.fieldString("desc"), a.fieldString("contact"),
+	}, "\n"))
+	for _, marker := range []string{
+		"qq空间", "空间说说", "空间相册", "空间动态", "空间访客",
+		"分享了一条说说", "的空间", "空间名片",
+	} {
+		if strings.Contains(markers, marker) {
+			return true
+		}
+	}
+
+	// 空间卡片常使用 mqqapi://qzoneschema 或 mqzone:// 内部协议，链接检测抓不到。
+	if strings.Contains(jump, "qzone") {
+		return true
+	}
+	preview := strings.ToLower(a.fieldString("preview") + "\n" + a.fieldString("tag_icon"))
+	if strings.Contains(preview, "qzonestyle.gtimg.cn/qzone") ||
+		strings.Contains(preview, "qzone-logo") {
+		return true
+	}
+	return false
+}
+
+// QzoneTitle 返回空间分享卡片的标题，用于日志详情。
+func (a *ARKData) QzoneTitle() string {
+	if a == nil {
+		return ""
+	}
+	for _, s := range []string{a.fieldString("title"), a.Prompt, a.ArkName, a.fieldString("desc")} {
+		s = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "[分享]"))
+		if s != "" {
+			return truncateText(s, 60)
+		}
+	}
+	return ""
+}
+
 func cardNameFromPrompt(prompt string) string {
 	p := strings.TrimSpace(prompt)
 	for _, prefix := range []string{
@@ -384,6 +441,61 @@ func elementGroupCard(el *MsgElement) *ARKData {
 		}
 	}
 	return nil
+}
+
+// QzoneShare 返回空间分享卡片信息（含嵌套元素）。
+func (m *GroupMessage) QzoneShare() (title string, ok bool) {
+	card := m.findQzoneCard()
+	if card == nil {
+		return "", false
+	}
+	return card.QzoneTitle(), true
+}
+
+// HasQzoneShare 报告消息是否包含 QQ 空间分享卡片。
+func (m *GroupMessage) HasQzoneShare() bool {
+	_, ok := m.QzoneShare()
+	return ok
+}
+
+func (m *GroupMessage) findQzoneCard() *ARKData {
+	if m.ARKData != nil && m.ARKData.IsQzoneShare() {
+		return m.ARKData
+	}
+	for i := range m.Elements {
+		if card := elementQzoneCard(&m.Elements[i]); card != nil {
+			return card
+		}
+	}
+	if m.MessageType == 3 && looksLikeQzoneText(m.Content) {
+		return &ARKData{Prompt: m.Content}
+	}
+	return nil
+}
+
+func elementQzoneCard(el *MsgElement) *ARKData {
+	if el.ARKData != nil && el.ARKData.IsQzoneShare() {
+		return el.ARKData
+	}
+	if el.MessageType == 3 && looksLikeQzoneText(el.Content) {
+		return &ARKData{Prompt: el.Content}
+	}
+	for i := range el.Elements {
+		if card := elementQzoneCard(&el.Elements[i]); card != nil {
+			return card
+		}
+	}
+	return nil
+}
+
+func looksLikeQzoneText(text string) bool {
+	s := strings.ToLower(text)
+	return strings.Contains(s, "空间说说") ||
+		strings.Contains(s, "空间相册") ||
+		strings.Contains(s, "空间动态") ||
+		strings.Contains(s, "空间访客") ||
+		strings.Contains(s, "qq空间") ||
+		strings.Contains(s, "qzone")
 }
 
 // LinkText 返回用于链接检测的文本：正文、卡片跳转链接与嵌套元素。

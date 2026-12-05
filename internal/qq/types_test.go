@@ -114,6 +114,77 @@ func TestGroupCardFromEventJSON(t *testing.T) {
 	}
 }
 
+func TestQzoneShareDetection(t *testing.T) {
+	// 空间说说：mqqapi 内部协议。
+	share := GroupMessage{
+		MessageType: 3,
+		ARKData: &ARKData{
+			Prompt: "[分享]空间说说",
+			Fields: map[string]any{
+				"tag":      "QQ空间",
+				"title":    "分享了一条说说",
+				"desc":     "今天出去玩",
+				"jump_url": "mqqapi://qzoneschema/?schema=bXF6b25lOi8vYXJvdXNlL2RldGFpbA==",
+			},
+		},
+	}
+	if title, ok := share.QzoneShare(); !ok || title != "分享了一条说说" {
+		t.Errorf("qzone share = %q %v", title, ok)
+	}
+
+	// 空间相册：h5.qzone.qq.com 地址。
+	album := GroupMessage{
+		MessageType: 3,
+		ARKData: &ARKData{
+			Prompt: "空间相册",
+			Fields: map[string]any{
+				"title":    "在，卧，室",
+				"desc":     "分享一个相册",
+				"jump_url": "https://h5.qzone.qq.com/mqzone/detail?id=1",
+			},
+		},
+	}
+	if !album.HasQzoneShare() {
+		t.Error("qzone album should be detected")
+	}
+
+	// 只有空间图标、没有文字时也能识别。
+	logo := GroupMessage{
+		MessageType: 3,
+		ARKData: &ARKData{
+			Prompt: "您有新的访客",
+			Fields: map[string]any{
+				"preview": "https://qzonestyle.gtimg.cn/qzone/client/mqq/aio/Qzone-logo-ark.png",
+			},
+		},
+	}
+	if !logo.HasQzoneShare() {
+		t.Error("qzone logo should be detected")
+	}
+
+	// 当前群的群相册不算外部空间引流。
+	groupAlbum := GroupMessage{
+		MessageType: 3,
+		ARKData: &ARKData{
+			Prompt: "群相册《群怪话》",
+			Fields: map[string]any{
+				"title":    "群相册《群怪话》",
+				"tag":      "群相册",
+				"jump_url": "mqzone://arouse/groupalbum/feeddetail?groupCode=545402644",
+			},
+		},
+	}
+	if groupAlbum.HasQzoneShare() {
+		t.Error("current group album should not be treated as qzone share")
+	}
+
+	// 普通消息不应误判。
+	plain := GroupMessage{Content: "我的空间怎么进不去"}
+	if plain.HasQzoneShare() {
+		t.Error("plain text should not be treated as qzone share")
+	}
+}
+
 func TestARKCardTextAndPreview(t *testing.T) {
 	msg := GroupMessage{
 		ARKData: &ARKData{

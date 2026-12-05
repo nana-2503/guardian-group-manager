@@ -16,6 +16,7 @@ export const KIND_LABELS: Record<string, string> = {
   image: "图片",
   video: "视频",
   card: "群名片",
+  qzone: "空间",
   ai: "AI",
   nickname: "昵称",
   flood: "刷屏",

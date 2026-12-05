@@ -180,6 +180,18 @@ func (h *Handler) HandleGroupMessage(ev qq.GroupMessage) {
 		}
 	}
 
+	// 禁止空间分享：撤回空间说说、相册、动态等卡片，避免引流到 QQ 空间。
+	if group.QzoneCheck {
+		if title, ok := ev.QzoneShare(); ok {
+			detail := "分享 QQ 空间"
+			if title != "" {
+				detail += "：" + title
+			}
+			h.handleViolation(ev, group, "qzone", detail, "recall", "", 0)
+			return
+		}
+	}
+
 	settings, err := h.store.GetSettings()
 	if err != nil {
 		h.log.Warn("读取全局设置失败", "err", err)

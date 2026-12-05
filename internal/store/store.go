@@ -38,13 +38,15 @@ type GroupConfig struct {
 	ImageCheck   bool   `json:"image_check"`
 	VideoCheck   bool   `json:"video_check"`
 	// GroupCardCheck 开启后直接撤回群名片/推荐群卡片，避免借名片引流。
-	GroupCardCheck bool     `json:"group_card_check"`
-	AICheck        bool     `json:"ai_check"`
-	NicknameCheck  bool     `json:"nickname_check"`
-	ExemptAdmins   bool     `json:"exempt_admins"`
-	ExemptMembers  []string `json:"exempt_members"`
-	MessageMode    string   `json:"message_mode"` // all | mention | ""
-	UpdatedAt      string   `json:"updated_at"`
+	GroupCardCheck bool `json:"group_card_check"`
+	// QzoneCheck 开启后直接撤回空间说说、相册等分享卡片。
+	QzoneCheck    bool     `json:"qzone_check"`
+	AICheck       bool     `json:"ai_check"`
+	NicknameCheck bool     `json:"nickname_check"`
+	ExemptAdmins  bool     `json:"exempt_admins"`
+	ExemptMembers []string `json:"exempt_members"`
+	MessageMode   string   `json:"message_mode"` // all | mention | ""
+	UpdatedAt     string   `json:"updated_at"`
 
 	// 刷屏检测：时间窗口内消息数达到上限即禁言。
 	FloodCheck         bool `json:"flood_check"`
@@ -142,6 +144,7 @@ CREATE TABLE IF NOT EXISTS groups (
     image_check    INTEGER NOT NULL DEFAULT 1,
     video_check    INTEGER NOT NULL DEFAULT 0,
     group_card_check INTEGER NOT NULL DEFAULT 1,
+    qzone_check    INTEGER NOT NULL DEFAULT 1,
     ai_check       INTEGER NOT NULL DEFAULT 0,
     nickname_check INTEGER NOT NULL DEFAULT 0,
     flood_check INTEGER NOT NULL DEFAULT 0,
@@ -335,6 +338,7 @@ func (s *Store) ensureViolationColumns() error {
 		{"kick_limit", `ALTER TABLE groups ADD COLUMN kick_limit INTEGER NOT NULL DEFAULT 0`},
 		{"video_check", `ALTER TABLE groups ADD COLUMN video_check INTEGER NOT NULL DEFAULT 0`},
 		{"group_card_check", `ALTER TABLE groups ADD COLUMN group_card_check INTEGER NOT NULL DEFAULT 1`},
+		{"qzone_check", `ALTER TABLE groups ADD COLUMN qzone_check INTEGER NOT NULL DEFAULT 1`},
 		{"command_admins", `ALTER TABLE groups ADD COLUMN command_admins TEXT NOT NULL DEFAULT ''`},
 		{"command_allow_group_admins", `ALTER TABLE groups ADD COLUMN command_allow_group_admins INTEGER NOT NULL DEFAULT 1`},
 		{"nickname_check", `ALTER TABLE groups ADD COLUMN nickname_check INTEGER NOT NULL DEFAULT 0`},
@@ -525,16 +529,16 @@ func (s *Store) DeleteRule(id int64) error {
 
 // ---------- groups ----------
 
-const groupColumns = `group_id, name, enabled, keyword_check, block_links, image_check, video_check, group_card_check, ai_check, nickname_check,
+const groupColumns = `group_id, name, enabled, keyword_check, block_links, image_check, video_check, group_card_check, qzone_check, ai_check, nickname_check,
 	flood_check, flood_window_seconds, flood_max_messages, flood_mute_minutes,
 	exempt_admins, exempt_members, message_mode, updated_at,
 	violation_limit, violation_action, violation_mute_seconds, violation_window_hours, kick_limit, command_admins, command_allow_group_admins`
 
 func scanGroup(scanner interface{ Scan(...any) error }) (GroupConfig, error) {
 	var g GroupConfig
-	var en, kc, bl, ic, vc, gc, ac, nc, fc, ea, allowGroupAdmins int
+	var en, kc, bl, ic, vc, gc, qz, ac, nc, fc, ea, allowGroupAdmins int
 	var members, commandAdmins string
-	if err := scanner.Scan(&g.GroupID, &g.Name, &en, &kc, &bl, &ic, &vc, &gc, &ac, &nc,
+	if err := scanner.Scan(&g.GroupID, &g.Name, &en, &kc, &bl, &ic, &vc, &gc, &qz, &ac, &nc,
 		&fc, &g.FloodWindowSeconds, &g.FloodMaxMessages, &g.FloodMuteMinutes,
 		&ea, &members, &g.MessageMode, &g.UpdatedAt,
 		&g.ViolationLimit, &g.ViolationAction, &g.ViolationMuteSeconds, &g.ViolationWindowHours, &g.KickLimit,
@@ -547,6 +551,7 @@ func scanGroup(scanner interface{ Scan(...any) error }) (GroupConfig, error) {
 	g.ImageCheck = ic != 0
 	g.VideoCheck = vc != 0
 	g.GroupCardCheck = gc != 0
+	g.QzoneCheck = qz != 0
 	g.AICheck = ac != 0
 	g.NicknameCheck = nc != 0
 	g.FloodCheck = fc != 0
@@ -580,11 +585,11 @@ func (s *Store) EnsureGroup(groupID, name, messageMode string) (GroupConfig, err
 	if groupID == "" {
 		return GroupConfig{}, fmt.Errorf("群 openid 不能为空")
 	}
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO groups(group_id, name, enabled, keyword_check, block_links, image_check, video_check, group_card_check, ai_check, nickname_check,
+	if _, err := s.db.Exec(`INSERT OR IGNORE INTO groups(group_id, name, enabled, keyword_check, block_links, image_check, video_check, group_card_check, qzone_check, ai_check, nickname_check,
 		flood_check, flood_window_seconds, flood_max_messages, flood_mute_minutes,
 		exempt_admins, exempt_members, message_mode, updated_at,
 		violation_limit, violation_action, violation_mute_seconds, violation_window_hours, kick_limit, command_admins, command_allow_group_admins)
-		VALUES(?,?,1,1,0,1,0,1,0,0,0,60,5,10,1,'',?,?,0,'mute',600,24,0,'',1)`, groupID, name, messageMode, nowString()); err != nil {
+		VALUES(?,?,1,1,0,1,0,1,1,0,0,0,60,5,10,1,'',?,?,0,'mute',600,24,0,'',1)`, groupID, name, messageMode, nowString()); err != nil {
 		return GroupConfig{}, err
 	}
 	if name != "" {
@@ -620,12 +625,12 @@ func (s *Store) ListGroups() ([]GroupConfig, error) {
 }
 
 func (s *Store) UpdateGroup(g GroupConfig) error {
-	res, err := s.db.Exec(`UPDATE groups SET name=?, enabled=?, keyword_check=?, block_links=?, image_check=?, video_check=?, group_card_check=?, ai_check=?, nickname_check=?,
+	res, err := s.db.Exec(`UPDATE groups SET name=?, enabled=?, keyword_check=?, block_links=?, image_check=?, video_check=?, group_card_check=?, qzone_check=?, ai_check=?, nickname_check=?,
 		flood_check=?, flood_window_seconds=?, flood_max_messages=?, flood_mute_minutes=?,
 		exempt_admins=?, exempt_members=?, message_mode=?, updated_at=?,
 		violation_limit=?, violation_action=?, violation_mute_seconds=?, violation_window_hours=?, kick_limit=?,
 		command_admins=?, command_allow_group_admins=? WHERE group_id=?`,
-		g.Name, boolInt(g.Enabled), boolInt(g.KeywordCheck), boolInt(g.BlockLinks), boolInt(g.ImageCheck), boolInt(g.VideoCheck), boolInt(g.GroupCardCheck), boolInt(g.AICheck), boolInt(g.NicknameCheck),
+		g.Name, boolInt(g.Enabled), boolInt(g.KeywordCheck), boolInt(g.BlockLinks), boolInt(g.ImageCheck), boolInt(g.VideoCheck), boolInt(g.GroupCardCheck), boolInt(g.QzoneCheck), boolInt(g.AICheck), boolInt(g.NicknameCheck),
 		boolInt(g.FloodCheck), g.FloodWindowSeconds, g.FloodMaxMessages, g.FloodMuteMinutes,
 		boolInt(g.ExemptAdmins),
 		encodeOpenIDs(g.ExemptMembers), g.MessageMode, nowString(),

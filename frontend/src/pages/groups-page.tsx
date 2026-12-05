@@ -35,6 +35,7 @@ type ToggleKey =
   | "image_check"
   | "video_check"
   | "group_card_check"
+  | "qzone_check"
   | "ai_check"
   | "nickname_check"
   | "flood_check"
@@ -47,6 +48,7 @@ const TOGGLES: Array<{ key: ToggleKey; label: string; hint?: string }> = [
   { key: "image_check", label: "图片/视频检测" },
   { key: "video_check", label: "禁止视频" },
   { key: "group_card_check", label: "禁止群名片" },
+  { key: "qzone_check", label: "禁止空间分享" },
   { key: "ai_check", label: "AI 检测" },
   { key: "nickname_check", label: "群昵称检测" },
   { key: "flood_check", label: "刷屏检测" },
@@ -102,7 +104,7 @@ export function GroupsPage() {
     <div className="space-y-5">
       <PageHeader
         title="群组"
-        description="逐群开关关键词过滤、链接拦截、图片/视频检测、群名片与 AI 检测，并配置处置和豁免名单。"
+        description="逐群开关关键词过滤、链接拦截、图片/视频检测、群名片、空间分享与 AI 检测，并配置处置和豁免名单。"
         badges={
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
             <Users className="size-3.5" />

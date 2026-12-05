@@ -35,6 +35,7 @@ npx shadcn@latest add button card dialog select switch ... -y -o
 - 检测协作：本地规则与 AI 检测按群开关工作，AI 失败时才回退本地规则。
 - 群昵称检测：按群开关；群昵称为空时用 QQ 昵称；命中后按群处置方式禁言/移出，同一昵称 12 小时内只处理一次。
 - 群名片检测：按群开关（`group_card_check`，默认开启）；识别 `ark_data`（`ark_type=contact_card`、`tag=群名片`、`prompt/推荐群`、`card_type=group`、`p.qlogo.cn/gh/`）以及 `msg_elements` 嵌套卡片和只有结构化摘要的卡片；命中后静默撤回，不计入关键词/AI 检测。
+- 空间分享检测：按群开关（`qzone_check`，默认开启）；识别空间说说、空间相册、空间动态、访客等卡片（`tag=QQ空间`、`空间说说/相册/动态`、`mqqapi://qzoneschema`、`mqzone://`、`qzonestyle.gtimg.cn/qzone` 图标等）；当前群的「群相册」不拦截；命中后静默撤回。`group_card_check` 与 `qzone_check` 都在 AI 检测之前执行。
 - 刷屏检测：按群开关；窗口（秒）内消息数达到上限后自动禁言，触发后清空该成员计数；被豁免的成员不检测。
 - AI 日志只记录违规（`is_ad=true`），并保存消息原文。
 - AI 最低置信度：设置项 `ai_min_confidence`（0~1，0 表示不限制）；模型返回 `is_ad=true` 但 `confidence` 低于阈值时按未命中处理，不撤回、不记录 AI 违规日志。该阈值同时作用于文本、图片、视频首帧和群昵称检测。

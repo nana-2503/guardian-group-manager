@@ -1071,6 +1071,7 @@ func TestAICardMessageCombinesTextAndLink(t *testing.T) {
 	g.KeywordCheck = true
 	g.BlockLinks = true
 	g.ImageCheck = false
+	g.QzoneCheck = false // 本用例验证卡片文字送审，关闭空间硬检测
 	if err := st.UpdateGroup(g); err != nil {
 		t.Fatalf("update group: %v", err)
 	}
@@ -1105,6 +1106,80 @@ func TestAICardMessageCombinesTextAndLink(t *testing.T) {
 	}
 	if deleted, _, _ := api.counts(); deleted != 0 {
 		t.Errorf("normal card should not be recalled, deleted=%d", deleted)
+	}
+}
+
+func TestQzoneShareRecalls(t *testing.T) {
+	h, st, api := setupHandler(t)
+	g, found, err := st.GetGroup("GROUP_OPENID_1")
+	if err != nil || !found {
+		t.Fatalf("get group: found=%v err=%v", found, err)
+	}
+	g.QzoneCheck = true
+	g.GroupCardCheck = false
+	g.AICheck = false
+	g.KeywordCheck = false
+	g.BlockLinks = false
+	g.ImageCheck = false
+	g.NicknameCheck = false
+	g.FloodCheck = false
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+
+	// 空间说说：跳转地址是 mqqapi 内部协议，普通链接检测抓不到。
+	share := testMessage("QZONE1", "[分享]空间说说", "member", "MEMBER_OPENID_A")
+	share.MessageType = 3
+	share.ARKData = &qq.ARKData{
+		Prompt: "[分享]空间说说",
+		Fields: map[string]any{
+			"tag":      "QQ空间",
+			"title":    "分享了一条说说",
+			"desc":     "今天出去玩",
+			"jump_url": "mqqapi://qzoneschema/?schema=bXF6b25lOi8vYXJvdXNlL2RldGFpbD9hcHBpZD0zMTE=",
+		},
+	}
+	h.HandleGroupMessage(share)
+
+	// 空间相册：h5.qzone.qq.com 地址。
+	album := testMessage("QZONE2", "", "member", "MEMBER_OPENID_B")
+	album.MessageType = 3
+	album.ARKData = &qq.ARKData{
+		Prompt: "空间相册",
+		Fields: map[string]any{
+			"title":    "在，卧，室",
+			"desc":     "分享一个相册",
+			"jump_url": "https://h5.qzone.qq.com/mqzone/detail?id=1",
+		},
+	}
+	h.HandleGroupMessage(album)
+
+	api.mu.Lock()
+	if len(api.deleted) != 2 || api.deleted[0] != "QZONE1" || api.deleted[1] != "QZONE2" {
+		t.Errorf("deleted = %v", api.deleted)
+	}
+	api.mu.Unlock()
+
+	entry, _, err := st.ListLogs(store.LogQuery{Kind: "qzone", Limit: 10})
+	if err != nil {
+		t.Fatalf("list logs: %v", err)
+	}
+	if len(entry) != 2 || !strings.Contains(entry[0].Detail, "QQ 空间") {
+		t.Errorf("qzone logs = %+v", entry)
+	}
+
+	// 关闭开关后不再拦截。
+	g.QzoneCheck = false
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+	third := testMessage("QZONE3", "[分享]空间说说", "member", "MEMBER_OPENID_C")
+	third.MessageType = 3
+	h.HandleGroupMessage(third)
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.deleted) != 2 {
+		t.Errorf("qzone share should not be recalled when disabled, deleted=%v", api.deleted)
 	}
 }
 
