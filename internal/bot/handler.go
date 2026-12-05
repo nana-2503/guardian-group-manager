@@ -165,6 +165,21 @@ func (h *Handler) HandleGroupMessage(ev qq.GroupMessage) {
 		return
 	}
 
+	// 禁止群名片：直接撤回其他群的名片/推荐群卡片，避免借名片引流。
+	if group.GroupCardCheck {
+		if name, uin, ok := ev.GroupCard(); ok {
+			detail := "发送群名片"
+			if name != "" {
+				detail += "：" + name
+			}
+			if uin != "" {
+				detail += "（群号 " + uin + "）"
+			}
+			h.handleViolation(ev, group, "card", detail, "recall", "", 0)
+			return
+		}
+	}
+
 	settings, err := h.store.GetSettings()
 	if err != nil {
 		h.log.Warn("读取全局设置失败", "err", err)

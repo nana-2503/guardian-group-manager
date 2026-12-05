@@ -2,6 +2,7 @@ package qq
 
 import (
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -126,6 +127,138 @@ func (a *ARKData) Text() string {
 	return truncateText(strings.Join(parts, "\n"), 800)
 }
 
+// fieldString 读取卡片字段中的字符串值。
+func (a *ARKData) fieldString(key string) string {
+	if a == nil {
+		return ""
+	}
+	if v, ok := a.Fields[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+// IsGroupCard 报告卡片是否为群名片/推荐群。
+// 群名片在不同版本里可能只给出 tag、prompt 或跳转地址，因此逐项判断。
+func (a *ARKData) IsGroupCard() bool {
+	if a == nil {
+		return false
+	}
+	arkType := strings.ToLower(strings.TrimSpace(a.ArkType))
+	tag := strings.ToLower(a.fieldString("tag"))
+
+	if strings.Contains(tag, "群名片") || strings.Contains(tag, "推荐群") || strings.Contains(tag, "群邀请") {
+		return true
+	}
+	summary := strings.ToLower(strings.Join([]string{
+		a.Prompt,
+		a.ArkName,
+		a.fieldString("title"),
+		a.fieldString("desc"),
+		a.fieldString("contact"),
+	}, "\n"))
+	if strings.Contains(summary, "群名片") || strings.Contains(summary, "推荐群聊") ||
+		strings.Contains(summary, "群聊邀请") || strings.Contains(summary, "邀请加入群") {
+		return true
+	}
+	jump := strings.ToLower(a.JumpURL())
+	if strings.Contains(jump, "card_type=group") ||
+		strings.Contains(jump, "groupwpa") ||
+		strings.Contains(jump, "groupuin=") ||
+		strings.Contains(jump, "group_code=") {
+		return true
+	}
+	// 群头像固定为 p.qlogo.cn/gh/<群号>/...，好友名片不会使用该路径。
+	avatar := strings.ToLower(a.fieldString("avatar"))
+	contactLike := strings.Contains(arkType, "contact") || strings.Contains(tag, "名片") ||
+		a.fieldString("nickname") != ""
+	if contactLike && strings.Contains(avatar, "qlogo.cn/gh/") {
+		return true
+	}
+	return false
+}
+
+// GroupCardInfo 返回群名片里的群名和群号，用于日志详情。
+func (a *ARKData) GroupCardInfo() (name, uin string) {
+	if a == nil {
+		return "", ""
+	}
+	name = a.fieldString("nickname")
+	if name == "" {
+		name = a.fieldString("title")
+	}
+	if name == "" {
+		name = cardNameFromPrompt(a.Prompt)
+	}
+	if name == "" {
+		name = cardNameFromText(a.Prompt)
+	}
+	for _, src := range []string{a.JumpURL(), a.fieldString("pc_jump_url"), a.fieldString("avatar")} {
+		if uin = groupUINFromText(src); uin != "" {
+			break
+		}
+	}
+	if uin == "" {
+		uin = groupUINFromText(a.Prompt)
+	}
+	return strings.TrimSpace(name), uin
+}
+
+func cardNameFromPrompt(prompt string) string {
+	p := strings.TrimSpace(prompt)
+	for _, prefix := range []string{
+		"群名片:", "群名片：", "推荐群聊:", "推荐群聊：",
+		"群聊邀请:", "群聊邀请：", "群邀请:", "群邀请：",
+	} {
+		if strings.HasPrefix(p, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(p, prefix))
+		}
+	}
+	return ""
+}
+
+var (
+	cardNamePatterns = []*regexp.Regexp{
+		regexp.MustCompile(`群名片[:：]\s*([^\n]+)`),
+		regexp.MustCompile(`推荐群聊[:：]\s*([^\n]+)`),
+		regexp.MustCompile(`群(?:聊)?邀请[:：]\s*([^\n]+)`),
+	}
+	groupUINPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)[?&]uin=(\d{4,12})`),
+		regexp.MustCompile(`(?i)qlogo\.cn/gh/(\d{4,12})/`),
+		regexp.MustCompile(`(?i)group_?code=(\d{4,12})`),
+		regexp.MustCompile(`群号[:：]?\s*(\d{4,12})`),
+	}
+)
+
+func cardNameFromText(text string) string {
+	for _, re := range cardNamePatterns {
+		if m := re.FindStringSubmatch(text); len(m) > 1 {
+			return strings.TrimSpace(m[1])
+		}
+	}
+	return ""
+}
+
+func groupUINFromText(text string) string {
+	for _, re := range groupUINPatterns {
+		if m := re.FindStringSubmatch(text); len(m) > 1 {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// looksLikeGroupCardText 用于没有 ark_data 时，从结构化卡片摘要里识别群名片。
+func looksLikeGroupCardText(text string) bool {
+	s := strings.ToLower(text)
+	return strings.Contains(s, "群名片") ||
+		strings.Contains(s, "推荐群聊") ||
+		strings.Contains(s, "群聊邀请") ||
+		strings.Contains(s, "群邀请") ||
+		strings.Contains(s, "card_type=group")
+}
+
 // truncateText 按字符截断，避免异常长的卡片描述撑爆送审内容。
 func truncateText(s string, limit int) string {
 	runes := []rune(s)
@@ -204,6 +337,53 @@ func collectElementText(el *MsgElement, parts *[]string) {
 	for i := range el.Elements {
 		collectElementText(&el.Elements[i], parts)
 	}
+}
+
+// GroupCard 返回消息中的群名片信息（含嵌套元素）。
+// 部分版本只下发结构化摘要而没有 ark_data，此时按 message_type=3 兜底识别。
+func (m *GroupMessage) GroupCard() (name, uin string, ok bool) {
+	card := m.findGroupCard()
+	if card == nil {
+		return "", "", false
+	}
+	n, u := card.GroupCardInfo()
+	return n, u, true
+}
+
+// HasGroupCard 报告消息是否包含群名片/推荐群卡片。
+func (m *GroupMessage) HasGroupCard() bool {
+	_, _, ok := m.GroupCard()
+	return ok
+}
+
+func (m *GroupMessage) findGroupCard() *ARKData {
+	if m.ARKData != nil && m.ARKData.IsGroupCard() {
+		return m.ARKData
+	}
+	for i := range m.Elements {
+		if card := elementGroupCard(&m.Elements[i]); card != nil {
+			return card
+		}
+	}
+	if m.MessageType == 3 && looksLikeGroupCardText(m.Content) {
+		return &ARKData{Prompt: m.Content}
+	}
+	return nil
+}
+
+func elementGroupCard(el *MsgElement) *ARKData {
+	if el.ARKData != nil && el.ARKData.IsGroupCard() {
+		return el.ARKData
+	}
+	if el.MessageType == 3 && looksLikeGroupCardText(el.Content) {
+		return &ARKData{Prompt: el.Content}
+	}
+	for i := range el.Elements {
+		if card := elementGroupCard(&el.Elements[i]); card != nil {
+			return card
+		}
+	}
+	return nil
 }
 
 // LinkText 返回用于链接检测的文本：正文、卡片跳转链接与嵌套元素。

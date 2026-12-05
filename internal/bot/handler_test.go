@@ -635,6 +635,69 @@ func TestVideoFirstFrameAICheck(t *testing.T) {
 	}
 }
 
+func TestGroupCardRecalls(t *testing.T) {
+	h, st, api := setupHandler(t)
+	g, found, err := st.GetGroup("GROUP_OPENID_1")
+	if err != nil || !found {
+		t.Fatalf("get group: found=%v err=%v", found, err)
+	}
+	g.GroupCardCheck = true
+	g.AICheck = false
+	g.KeywordCheck = false
+	g.BlockLinks = false
+	g.ImageCheck = false
+	g.NicknameCheck = false
+	g.FloodCheck = false
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+
+	card := testMessage("CARD1", "", "member", "MEMBER_OPENID_A")
+	card.MessageType = 3
+	card.ARKData = &qq.ARKData{
+		ArkType: "contact_card",
+		ArkName: "好友名片",
+		Prompt:  "群名片: 全网低价Ai订阅交流",
+		Fields: map[string]any{
+			"tag":      "群名片",
+			"nickname": "全网低价Ai订阅交流",
+			"avatar":   "https://p.qlogo.cn/gh/1136104132/1136104132_1/100",
+			"jump_url": "mqqapi://card/show_pslcard?card_type=group&uin=1136104132",
+		},
+	}
+	h.HandleGroupMessage(card)
+
+	api.mu.Lock()
+	if len(api.deleted) != 1 || api.deleted[0] != "CARD1" {
+		t.Errorf("deleted = %v", api.deleted)
+	}
+	api.mu.Unlock()
+
+	entry, _, err := st.ListLogs(store.LogQuery{Kind: "card", Limit: 10})
+	if err != nil {
+		t.Fatalf("list logs: %v", err)
+	}
+	if len(entry) != 1 || entry[0].Kind != "card" || !strings.Contains(entry[0].Detail, "全网低价Ai订阅交流") ||
+		!strings.Contains(entry[0].Detail, "1136104132") {
+		t.Errorf("log = %+v", entry)
+	}
+
+	// 关闭开关后不再拦截。
+	g.GroupCardCheck = false
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+	second := testMessage("CARD2", "", "member", "MEMBER_OPENID_B")
+	second.MessageType = 3
+	second.Content = "[卡片消息] 好友名片\n摘要: 群名片: 测试群"
+	h.HandleGroupMessage(second)
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.deleted) != 1 {
+		t.Errorf("card should not be recalled when disabled, deleted=%v", api.deleted)
+	}
+}
+
 func TestImageVisionRecallsWithoutOCR(t *testing.T) {
 	h, st, api := setupHandler(t)
 	// 不启用本地 OCR，仅靠 AI 视觉。

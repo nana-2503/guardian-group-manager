@@ -55,6 +55,7 @@ export interface GroupConfig {
   block_links: boolean
   image_check: boolean
   video_check: boolean
+  group_card_check: boolean
   ai_check: boolean
   nickname_check: boolean
   flood_check: boolean
@@ -81,6 +82,7 @@ export interface GroupInput {
   block_links: boolean
   image_check: boolean
   video_check: boolean
+  group_card_check: boolean
   ai_check: boolean
   nickname_check: boolean
   flood_check: boolean

@@ -310,6 +310,7 @@ func TestGroupAICheckRoundTrip(t *testing.T) {
 		"block_links":                false,
 		"image_check":                true,
 		"video_check":                true,
+		"group_card_check":           true,
 		"ai_check":                   true,
 		"nickname_check":             true,
 		"flood_check":                true,
@@ -337,7 +338,7 @@ func TestGroupAICheckRoundTrip(t *testing.T) {
 	if !g.AICheck || g.ViolationLimit != 3 || g.ViolationAction != "mute" ||
 		g.ViolationMuteSeconds != 1800 || g.ViolationWindowHours != 48 || g.KickLimit != 5 ||
 		!g.NicknameCheck || !g.FloodCheck || g.FloodWindowSeconds != 180 ||
-		g.FloodMaxMessages != 8 || g.FloodMuteMinutes != 15 || !g.VideoCheck {
+		g.FloodMaxMessages != 8 || g.FloodMuteMinutes != 15 || !g.VideoCheck || !g.GroupCardCheck {
 		t.Errorf("saved group = %+v", g)
 	}
 	if len(g.CommandAdmins) != 1 || g.CommandAdmins[0] != "MEMBER_CMD" || g.CommandAllowGroupAdmins {

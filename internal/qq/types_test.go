@@ -1,9 +1,118 @@
 package qq
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestGroupCardDetection(t *testing.T) {
+	card := GroupMessage{
+		MessageType: 3,
+		ARKData: &ARKData{
+			ArkType: "contact_card",
+			ArkName: "好友名片",
+			Prompt:  "群名片: 全网低价Ai订阅交流",
+			Fields: map[string]any{
+				"tag":      "群名片",
+				"nickname": "全网低价Ai订阅交流",
+				"avatar":   "https://p.qlogo.cn/gh/1136104132/1136104132_1/100",
+				"jump_url": "mqqapi://card/show_pslcard?card_type=group&uin=1136104132",
+			},
+		},
+	}
+	name, uin, ok := card.GroupCard()
+	if !ok {
+		t.Fatal("group card should be detected")
+	}
+	if name != "全网低价Ai订阅交流" || uin != "1136104132" {
+		t.Errorf("name=%q uin=%q", name, uin)
+	}
+	if !card.HasGroupCard() {
+		t.Error("HasGroupCard should be true")
+	}
+
+	// 部分卡片只有结构化摘要，没有 ark_data。
+	summary := GroupMessage{MessageType: 3, Content: "[卡片消息] 好友名片\n摘要: 群名片: 测试群\n群号: 123456789"}
+	if name, uin, ok := summary.GroupCard(); !ok || name != "测试群" || uin != "123456789" {
+		t.Errorf("summary card = %q %q %v", name, uin, ok)
+	}
+
+	// 嵌套元素里的群名片也要识别。
+	nested := GroupMessage{
+		MessageType: 102,
+		Elements: []MsgElement{{
+			MessageType: 3,
+			ARKData: &ARKData{
+				Prompt: "推荐群聊: 另一个群",
+				Fields: map[string]any{
+					"tag":      "群名片",
+					"nickname": "另一个群",
+					"jump_url": "https://qun.qq.com/cgi-bin/qunwpa?idkey=1",
+				},
+			},
+		}},
+	}
+	if name, _, ok := nested.GroupCard(); !ok || name != "另一个群" {
+		t.Errorf("nested card = %q %v", name, ok)
+	}
+
+	// 好友名片、普通文本和群相册不应误判。
+	friend := GroupMessage{
+		MessageType: 3,
+		ARKData: &ARKData{
+			Prompt: "推荐联系人：纱露朵",
+			Fields: map[string]any{
+				"tag":      "推荐好友",
+				"nickname": "纱露朵",
+				"avatar":   "http://thirdqq.qlogo.cn/g?b=oidb&k=x",
+				"jump_url": "mqqapi://card/show_pslcard?uin=3783204291",
+			},
+		},
+	}
+	if friend.HasGroupCard() {
+		t.Error("friend card should not be treated as group card")
+	}
+	plain := GroupMessage{Content: "群名片怎么改"}
+	if plain.HasGroupCard() {
+		t.Error("plain text should not be treated as group card")
+	}
+	album := GroupMessage{
+		MessageType: 3,
+		ARKData:     &ARKData{Prompt: "群相册", Fields: map[string]any{"tag": "群相册"}},
+	}
+	if album.HasGroupCard() {
+		t.Error("album card should not be treated as group card")
+	}
+}
+
+func TestGroupCardFromEventJSON(t *testing.T) {
+	raw := `{
+		"id": "CARD_EVENT_1",
+		"group_openid": "G1",
+		"message_type": 3,
+		"content": "[卡片消息] 好友名片\n摘要: 群名片: 全网低价Ai订阅交流\ntype: contact\navatar: https://p.qlogo.cn/gh/1136104132/1136104132_1/100\ntag: 群名片\nnickname: 全网低价Ai订阅交流",
+		"ark_data": {
+			"ark_type": "contact_card",
+			"ark_name": "好友名片",
+			"prompt": "群名片: 全网低价Ai订阅交流",
+			"fields": {
+				"tag": "群名片",
+				"nickname": "全网低价Ai订阅交流",
+				"avatar": "https://p.qlogo.cn/gh/1136104132/1136104132_1/100",
+				"jump_url": "mqqapi://card/show_pslcard?authSig=x&card_type=group&src_type=internal&uin=1136104132"
+			}
+		}
+	}`
+	var msg GroupMessage
+	if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	name, uin, ok := msg.GroupCard()
+	if !ok || name != "全网低价Ai订阅交流" || uin != "1136104132" {
+		t.Errorf("card = %q %q %v", name, uin, ok)
+	}
+}
 
 func TestARKCardTextAndPreview(t *testing.T) {
 	msg := GroupMessage{
