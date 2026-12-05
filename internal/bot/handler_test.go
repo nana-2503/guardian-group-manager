@@ -1083,7 +1083,7 @@ func TestAICardMessageCombinesTextAndLink(t *testing.T) {
 		Fields: map[string]any{
 			"title":    "在，卧，室",
 			"desc":     "分享一个相册",
-			"jump_url": "https://h5.qzone.qq.com/mqzone/detail?id=1",
+			"jump_url": "https://example.com/album/1",
 			"preview":  "https://cdn.example.com/p.jpg",
 		},
 	}
@@ -1099,7 +1099,7 @@ func TestAICardMessageCombinesTextAndLink(t *testing.T) {
 	if atomic.LoadInt32(&calls) != 1 {
 		t.Fatalf("card text should be sent in one request, calls=%d", calls)
 	}
-	for _, want := range []string{"空间相册", "在，卧，室", "h5.qzone.qq.com"} {
+	for _, want := range []string{"空间相册", "在，卧，室", "example.com"} {
 		if !strings.Contains(payload, want) {
 			t.Errorf("AI input missing %q: %s", want, payload)
 		}
@@ -1180,6 +1180,55 @@ func TestQzoneShareRecalls(t *testing.T) {
 	defer api.mu.Unlock()
 	if len(api.deleted) != 2 {
 		t.Errorf("qzone share should not be recalled when disabled, deleted=%v", api.deleted)
+	}
+}
+
+func TestLinkBlockedEvenWhenAINormal(t *testing.T) {
+	h, st, api := setupHandler(t)
+	var aiCalls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&aiCalls, 1)
+		io.WriteString(w, `{"choices":[{"message":{"content":"{\"is_ad\":false,\"category\":\"正常\",\"confidence\":0.2,\"reason\":\"正常分享链接\"}"}}]}`)
+	}))
+	defer srv.Close()
+	mgr := ai.NewManager(nil)
+	mgr.Update(ai.Config{
+		Enabled: true, BaseURL: srv.URL, APIKey: "sk", Model: "chat-model",
+		Timeout: 5 * time.Second, MinLength: 1,
+	})
+	h.EnableAI(mgr)
+
+	g, found, err := st.GetGroup("GROUP_OPENID_1")
+	if err != nil || !found {
+		t.Fatalf("get group: found=%v err=%v", found, err)
+	}
+	g.AICheck = true
+	g.BlockLinks = true
+	g.KeywordCheck = false
+	g.ImageCheck = false
+	g.NicknameCheck = false
+	g.FloodCheck = false
+	g.GroupCardCheck = false
+	g.QzoneCheck = false
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+
+	// AI 认为只是普通链接时，「禁止链接」仍应硬性撤回。
+	h.HandleGroupMessage(testMessage("ZHLINK", "https://www.zhihu.com/question/2106319206799127555", "member", "MEMBER_OPENID_A"))
+	api.mu.Lock()
+	deleted := len(api.deleted)
+	api.mu.Unlock()
+	if deleted != 1 {
+		t.Fatalf("blocked link should be recalled before AI, deleted=%d", deleted)
+	}
+	if got := atomic.LoadInt32(&aiCalls); got != 0 {
+		t.Errorf("AI should not be called for a blocked link, calls=%d", got)
+	}
+
+	entries, _, err := st.ListLogs(store.LogQuery{Kind: "link", Limit: 10})
+	if err != nil || len(entries) != 1 || !strings.Contains(entries[0].Detail, "zhihu.com") {
+		t.Errorf("link log = %+v err=%v", entries, err)
 	}
 }
 

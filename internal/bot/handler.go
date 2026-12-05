@@ -159,6 +159,11 @@ func (h *Handler) HandleGroupMessage(ev qq.GroupMessage) {
 		return
 	}
 
+	settings, err := h.store.GetSettings()
+	if err != nil {
+		h.log.Warn("读取全局设置失败", "err", err)
+	}
+
 	// 禁止视频：按群开关直接撤回视频消息，无需下载或截帧。
 	if group.VideoCheck && ev.HasVideo() {
 		h.handleViolation(ev, group, "video", "发送视频（本群已开启禁止视频）", "recall", "", 0)
@@ -192,9 +197,12 @@ func (h *Handler) HandleGroupMessage(ev qq.GroupMessage) {
 		}
 	}
 
-	settings, err := h.store.GetSettings()
-	if err != nil {
-		h.log.Warn("读取全局设置失败", "err", err)
+	// 禁止链接：链接拦截是硬性规则，开启后不依赖 AI 判定。
+	if group.BlockLinks {
+		if links := rules.FindBlockedLinks(ev.LinkText(), settings.LinkWhitelist); len(links) > 0 {
+			h.handleViolation(ev, group, "link", strings.Join(links, " , "), "recall", settings.LinkNotice, 0)
+			return
+		}
 	}
 
 	// 刷屏检测：窗口内消息数达到上限后自动禁言。

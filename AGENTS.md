@@ -32,7 +32,7 @@ npx shadcn@latest add button card dialog select switch ... -y -o
 - Go 1.26，SQLite（modernc.org/sqlite），数据目录 `data/`。
 - 违规处置：命中后静默撤回，不发送 @ 或提示；达到群内累计上限后再禁言/踢人。
 - 日志页手动踢人：调用官方批量移除接口并带上 `add_to_member_blacklist=true`，成员被移出后同时加入群黑名单，禁止再次入群。
-- 检测协作：本地规则与 AI 检测按群开关工作，AI 失败时才回退本地规则。
+- 检测协作：本地规则与 AI 检测按群开关工作，AI 失败时才回退本地规则；「禁止链接」是硬规则，开启后先于 AI 执行，不受 AI 判定影响。
 - 群昵称检测：按群开关；群昵称为空时用 QQ 昵称；命中后按群处置方式禁言/移出，同一昵称 12 小时内只处理一次。
 - 群名片检测：按群开关（`group_card_check`，默认开启）；识别 `ark_data`（`ark_type=contact_card`、`tag=群名片`、`prompt/推荐群`、`card_type=group`、`p.qlogo.cn/gh/`）以及 `msg_elements` 嵌套卡片和只有结构化摘要的卡片；命中后静默撤回，不计入关键词/AI 检测。
 - 空间分享检测：按群开关（`qzone_check`，默认开启）；识别空间说说、空间相册、空间动态、访客等卡片（`tag=QQ空间`、`空间说说/相册/动态`、`mqqapi://qzoneschema`、`mqzone://`、`qzonestyle.gtimg.cn/qzone` 图标等）；当前群的「群相册」不拦截；命中后静默撤回。`group_card_check` 与 `qzone_check` 都在 AI 检测之前执行。
