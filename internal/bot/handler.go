@@ -29,6 +29,13 @@ type ImageRecognizer interface {
 	Recognize(ctx context.Context, image []byte) (string, error)
 }
 
+// hardKeywordRules 是需要先于 AI 执行的高风险关键词规则。
+// 即使 AI 认为只是技术讨论，命中这些规则也会直接按关键词规则处置。
+var hardKeywordRules = map[string]struct{}{
+	"灰产-渗透测试":      {},
+	"灰产-DDoS/CC攻击": {},
+}
+
 // FrameExtractor 下载视频并截取首帧，供 AI 视觉或本地 OCR 审核。
 type FrameExtractor interface {
 	FirstFrame(ctx context.Context, videoURL string) ([]byte, string, error)
@@ -202,6 +209,23 @@ func (h *Handler) HandleGroupMessage(ev qq.GroupMessage) {
 		if links := rules.FindBlockedLinks(ev.LinkText(), settings.LinkWhitelist); len(links) > 0 {
 			h.handleViolation(ev, group, "link", strings.Join(links, " , "), "recall", settings.LinkNotice, 0)
 			return
+		}
+	}
+
+	// 高风险关键词先于 AI 执行：渗透测试、DDoS/CC 攻击等。
+	if group.KeywordCheck {
+		if text := ev.ModerationText(); text != "" {
+			if rule, hit := h.engine.MatchFiltered(text, func(r store.Rule) bool {
+				_, ok := hardKeywordRules[r.Name]
+				return ok
+			}); hit {
+				action := rule.Action
+				if action == "" {
+					action = "recall"
+				}
+				h.handleViolation(ev, group, "keyword", ruleDetail(rule), action, rule.Notice, rule.MuteSeconds)
+				return
+			}
 		}
 	}
 

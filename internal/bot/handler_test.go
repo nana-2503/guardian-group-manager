@@ -1232,6 +1232,63 @@ func TestLinkBlockedEvenWhenAINormal(t *testing.T) {
 	}
 }
 
+func TestHardSecurityKeywordsBeforeAI(t *testing.T) {
+	h, st, api := setupHandler(t)
+	if _, err := st.CreateRule(store.Rule{
+		Name: "灰产-渗透测试", Pattern: `(渗\s*透\s*(测\s*试|教\s*程))`,
+		MatchType: "regex", Action: "recall", Enabled: true,
+	}); err != nil {
+		t.Fatalf("create rule: %v", err)
+	}
+	list, err := st.ListRules()
+	if err != nil {
+		t.Fatalf("list rules: %v", err)
+	}
+	if err := h.engine.Reload(list); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+
+	var aiCalls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&aiCalls, 1)
+		io.WriteString(w, `{"choices":[{"message":{"content":"{\"is_ad\":false,\"category\":\"正常\"}"}}]}`)
+	}))
+	defer srv.Close()
+	mgr := ai.NewManager(nil)
+	mgr.Update(ai.Config{Enabled: true, BaseURL: srv.URL, APIKey: "sk", Model: "chat", Timeout: 5 * time.Second, MinLength: 1})
+	h.EnableAI(mgr)
+
+	g, found, err := st.GetGroup("GROUP_OPENID_1")
+	if err != nil || !found {
+		t.Fatalf("get group: found=%v err=%v", found, err)
+	}
+	g.AICheck = true
+	g.KeywordCheck = true
+	g.BlockLinks = false
+	g.ImageCheck = false
+	g.NicknameCheck = false
+	g.FloodCheck = false
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+
+	// AI 认为只是技术讨论时，高风险关键词仍应直接撤回。
+	h.HandleGroupMessage(testMessage("PENTEST", "内网渗透教程", "member", "MEMBER_OPENID_A"))
+	api.mu.Lock()
+	deleted := len(api.deleted)
+	api.mu.Unlock()
+	if deleted != 1 {
+		t.Fatalf("hard keyword should be recalled before AI, deleted=%d", deleted)
+	}
+	if got := atomic.LoadInt32(&aiCalls); got != 0 {
+		t.Errorf("AI should not be called for a hard keyword, calls=%d", got)
+	}
+	entries, _, err := st.ListLogs(store.LogQuery{Kind: "keyword", Limit: 10})
+	if err != nil || len(entries) == 0 || !strings.Contains(entries[0].Detail, "灰产-渗透测试") {
+		t.Errorf("keyword log = %+v err=%v", entries, err)
+	}
+}
+
 func TestKickLimitRemovesMember(t *testing.T) {
 	h, st, api := setupHandler(t)
 	g, _, err := st.GetGroup("GROUP_OPENID_1")

@@ -76,21 +76,33 @@ func regexExpr(pattern string, caseSensitive bool) string {
 }
 
 func (e *Engine) Match(text string) (store.Rule, bool) {
+	return e.MatchFiltered(text, nil)
+}
+
+// MatchFiltered 返回第一条满足 keep 的规则；keep 为 nil 时等同于 Match。
+// 用于对指定高风险规则做优先匹配，不受其他规则先后顺序影响。
+func (e *Engine) MatchFiltered(text string, keep func(store.Rule) bool) (store.Rule, bool) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	for _, cr := range e.rules {
-		if cr.matches(text) {
-			return cr.rule, true
-		}
+	if rule, ok := e.matchLocked(text, keep); ok {
+		return rule, true
 	}
 	compact := compactText(text)
 	if compact == "" || compact == text {
 		return store.Rule{}, false
 	}
+	return e.matchLocked(compact, keep)
+}
+
+func (e *Engine) matchLocked(text string, keep func(store.Rule) bool) (store.Rule, bool) {
 	for _, cr := range e.rules {
-		if cr.matches(compact) {
-			return cr.rule, true
+		if !cr.matches(text) {
+			continue
 		}
+		if keep != nil && !keep(cr.rule) {
+			continue
+		}
+		return cr.rule, true
 	}
 	return store.Rule{}, false
 }

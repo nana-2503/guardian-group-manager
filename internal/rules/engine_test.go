@@ -40,6 +40,29 @@ func TestEngineMatch(t *testing.T) {
 	}
 }
 
+func TestEngineMatchFiltered(t *testing.T) {
+	engine := New()
+	if err := engine.Reload([]store.Rule{
+		{ID: 1, Name: "一般规则", Pattern: "渗透", MatchType: "contains", Enabled: true},
+		{ID: 2, Name: "高风险", Pattern: `渗\s*透\s*测\s*试`, MatchType: "regex", Enabled: true},
+	}); err != nil {
+		t.Fatalf("加载规则失败: %v", err)
+	}
+
+	rule, hit := engine.MatchFiltered("渗 透 测 试", func(r store.Rule) bool {
+		return r.Name == "高风险"
+	})
+	if !hit || rule.ID != 2 {
+		t.Fatalf("filtered match = %+v hit=%v", rule, hit)
+	}
+
+	if _, hit := engine.MatchFiltered("普通聊天", func(r store.Rule) bool {
+		return r.Name == "高风险"
+	}); hit {
+		t.Fatal("non-matching text should not hit")
+	}
+}
+
 func TestEngineSkipsDisabled(t *testing.T) {
 	engine := New()
 	if err := engine.Reload([]store.Rule{

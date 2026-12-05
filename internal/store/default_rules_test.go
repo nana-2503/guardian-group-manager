@@ -141,6 +141,22 @@ func TestGrayIndustryRulesSamples(t *testing.T) {
 
 		{"灰产-假冒商品", "高仿名牌包", true},
 		{"灰产-假冒商品", "莆田鞋", true},
+
+		{"灰产-渗透测试", "接单渗透测试", true},
+		{"灰产-渗透测试", "有偿渗透网站", true},
+		{"灰产-渗透测试", "内网渗透教程", true},
+		{"灰产-渗透测试", "Web 渗透实战", true},
+		{"灰产-渗透测试", "渗透压是什么", false},
+		{"灰产-渗透测试", "文化渗透的危害", false},
+
+		{"灰产-DDoS/CC攻击", "接单DDoS攻击", true},
+		{"灰产-DDoS/CC攻击", "CC 攻击服务", true},
+		{"灰产-DDoS/CC攻击", "分布式拒绝服务攻击", true},
+		{"灰产-DDoS/CC攻击", "流量攻击平台", true},
+		{"灰产-DDoS/CC攻击", "打瘫网站", true},
+		{"灰产-DDoS/CC攻击", "CC 直播", false},
+		{"灰产-DDoS/CC攻击", "DDoS 防护方案", false},
+		{"灰产-DDoS/CC攻击", "怎么做压力测试", false},
 	}
 	for _, c := range cases {
 		re := compile(c.rule)
