@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"groupguard/internal/qq"
+	"groupguard/internal/statusimage"
 	"groupguard/internal/store"
 	"groupguard/internal/sysinfo"
 )
@@ -126,6 +127,24 @@ func (h *Handler) replyStatus(ev qq.GroupMessage, group store.GroupConfig) {
 		h.log.Warn("读取群统计失败", "group", group.GroupID, "err", err)
 	}
 	info := sysinfo.Collect(ctx)
+
+	image, imageErr := statusimage.Render(statusimage.Data{
+		Now:       now,
+		StartedAt: h.startedAt,
+		GroupName: group.Name,
+		GroupID:   group.GroupID,
+		Stats:     stats,
+		Info:      info,
+	})
+	if imageErr == nil {
+		if err := h.api.SendGroupImage(ctx, ev.GroupOpenID, image, "status.png", ev.ID, 1); err == nil {
+			return
+		} else {
+			h.log.Warn("状态图片发送失败，改用 Markdown", "group", ev.GroupOpenID, "err", err)
+		}
+	} else {
+		h.log.Warn("状态图片生成失败，改用 Markdown", "group", ev.GroupOpenID, "err", imageErr)
+	}
 
 	markdown := buildStatusMarkdown(h.startedAt, now, group, stats, info)
 	if err := h.api.SendGroupMarkdown(ctx, ev.GroupOpenID, markdown, ev.ID); err != nil {

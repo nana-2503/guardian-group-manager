@@ -159,6 +159,42 @@
     --app-radius: 0.875rem;
 }
 
+/* 暗色主题：放在自定义 :root 之后，避免被浅色变量覆盖 */
+.dark {
+    --app-background: oklch(0.17 0.015 262);
+    --app-foreground: oklch(0.97 0.005 255);
+    --app-card: oklch(0.21 0.018 262);
+    --app-card-foreground: oklch(0.97 0.005 255);
+    --app-popover: oklch(0.21 0.018 262);
+    --app-popover-foreground: oklch(0.97 0.005 255);
+    --app-primary: oklch(0.66 0.19 264);
+    --app-primary-foreground: oklch(0.99 0 0);
+    --app-secondary: oklch(0.27 0.02 262);
+    --app-secondary-foreground: oklch(0.96 0.008 255);
+    --app-muted: oklch(0.26 0.018 262);
+    --app-muted-foreground: oklch(0.72 0.02 258);
+    --app-accent: oklch(0.3 0.04 264);
+    --app-accent-foreground: oklch(0.9 0.05 264);
+    --app-destructive: oklch(0.704 0.191 22.216);
+    --app-border: oklch(1 0 0 / 12%);
+    --app-input: oklch(1 0 0 / 16%);
+    --app-ring: oklch(0.62 0.16 264);
+    --app-chart-1: oklch(0.66 0.19 264);
+    --app-chart-2: oklch(0.78 0.1 264);
+    --app-chart-3: oklch(0.86 0.05 264);
+    --app-chart-4: oklch(0.62 0.02 260);
+    --app-chart-5: oklch(0.42 0.01 260);
+    --app-sidebar: oklch(0.19 0.018 262);
+    --app-sidebar-foreground: oklch(0.97 0.005 255);
+    --app-sidebar-primary: oklch(0.66 0.19 264);
+    --app-sidebar-primary-foreground: oklch(0.99 0 0);
+    --app-sidebar-accent: oklch(0.28 0.03 264);
+    --app-sidebar-accent-foreground: oklch(0.96 0.01 255);
+    --app-sidebar-border: oklch(1 0 0 / 12%);
+    --app-sidebar-ring: oklch(0.62 0.16 264);
+    color-scheme: dark;
+}
+
 html {
     color-scheme: light;
     -webkit-tap-highlight-color: transparent;
@@ -199,6 +235,12 @@ button:disabled {
     background:
         radial-gradient(120% 140% at 100% 0%, color-mix(in oklch, var(--app-primary) 18%, transparent) 0%, transparent 55%),
         linear-gradient(135deg, color-mix(in oklch, var(--app-primary) 11%, white) 0%, color-mix(in oklch, var(--app-primary) 4%, white) 100%);
+}
+
+.dark .brand-gradient {
+    background:
+        radial-gradient(120% 140% at 100% 0%, color-mix(in oklch, var(--app-primary) 30%, transparent) 0%, transparent 55%),
+        linear-gradient(135deg, color-mix(in oklch, var(--app-primary) 22%, #0b1220) 0%, color-mix(in oklch, var(--app-primary) 10%, #0b1220) 100%);
 }
 
 .safe-bottom {

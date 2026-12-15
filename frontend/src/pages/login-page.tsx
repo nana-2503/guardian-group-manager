@@ -6,6 +6,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
+import { ThemeMenu } from "@/components/theme-menu"
 import { api, ApiError, errorMessage } from "@/lib/api"
 import type { AdminSession } from "@/lib/types"
 
@@ -44,6 +45,9 @@ export function LoginPage({ onSuccess }: { onSuccess: (username: string) => void
 
   return (
     <div className="relative flex min-h-svh items-center justify-center overflow-hidden bg-background px-4 py-10">
+      <div className="absolute top-4 right-4 z-10">
+        <ThemeMenu />
+      </div>
       <div aria-hidden className="pointer-events-none absolute inset-0">
         <div className="absolute -top-40 left-1/2 size-[28rem] -translate-x-1/2 rounded-full bg-primary/15 blur-3xl" />
         <div className="absolute -right-24 bottom-0 size-96 rounded-full bg-primary/10 blur-3xl" />

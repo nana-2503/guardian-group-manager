@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
 	"path/filepath"
 	"testing"
@@ -14,6 +15,58 @@ func openTest(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	return st
+}
+
+func TestWelcomeRoundTrip(t *testing.T) {
+	st := openTest(t)
+	const groupID = "GROUP_WELCOME_1"
+
+	if _, found, err := st.GetWelcome(groupID); err != nil || found {
+		t.Fatalf("default welcome found=%v err=%v", found, err)
+	}
+	if err := st.SaveWelcome(groupID, WelcomeConfig{Enabled: true, Text: "欢迎加入"}); err != nil {
+		t.Fatalf("save welcome: %v", err)
+	}
+	got, found, err := st.GetWelcome(groupID)
+	if err != nil || !found {
+		t.Fatalf("get welcome found=%v err=%v", found, err)
+	}
+	if !got.Enabled || got.Text != "欢迎加入" {
+		t.Errorf("welcome = %+v", got)
+	}
+
+	image := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a}
+	if err := st.SaveWelcomeImage(groupID, "image/png", "welcome.png", image); err != nil {
+		t.Fatalf("save image: %v", err)
+	}
+	got, _, _ = st.GetWelcome(groupID)
+	if got.ImageMime != "image/png" || got.ImageUpdatedAt == "" {
+		t.Errorf("welcome image meta = %+v", got)
+	}
+	mime, filename, data, found, err := st.GetWelcomeImage(groupID)
+	if err != nil || !found || mime != "image/png" || filename != "welcome.png" || !bytes.Equal(data, image) {
+		t.Errorf("image = %q %q %v found=%v err=%v", mime, filename, data, found, err)
+	}
+
+	// 只保存开关/文字时不能清掉图片标记。
+	if err := st.SaveWelcome(groupID, WelcomeConfig{Enabled: false, Text: "改一下"}); err != nil {
+		t.Fatalf("save welcome again: %v", err)
+	}
+	got, _, _ = st.GetWelcome(groupID)
+	if got.Enabled || got.Text != "改一下" || got.ImageMime != "image/png" {
+		t.Errorf("welcome after text update = %+v", got)
+	}
+
+	if err := st.DeleteWelcomeImage(groupID); err != nil {
+		t.Fatalf("delete image: %v", err)
+	}
+	got, _, _ = st.GetWelcome(groupID)
+	if got.ImageMime != "" || got.ImageUpdatedAt != "" {
+		t.Errorf("image meta after delete = %+v", got)
+	}
+	if _, _, _, found, err := st.GetWelcomeImage(groupID); err != nil || found {
+		t.Errorf("image after delete found=%v err=%v", found, err)
+	}
 }
 
 func TestGroupRoundTrip(t *testing.T) {
@@ -31,6 +84,9 @@ func TestGroupRoundTrip(t *testing.T) {
 	if !g.QzoneCheck {
 		t.Error("qzone check should be enabled by default")
 	}
+	if g.KeywordFirst {
+		t.Error("keyword first should be disabled by default")
+	}
 	if g.MessageMode != "mention" {
 		t.Errorf("mode = %q", g.MessageMode)
 	}
@@ -40,6 +96,7 @@ func TestGroupRoundTrip(t *testing.T) {
 	g.ExemptAdmins = false
 	g.GroupCardCheck = false
 	g.QzoneCheck = false
+	g.KeywordFirst = true
 	g.ExemptMembers = []string{"MEMBER_OPENID_A", "MEMBER_OPENID_B"}
 	if err := st.UpdateGroup(g); err != nil {
 		t.Fatalf("update: %v", err)
@@ -60,6 +117,9 @@ func TestGroupRoundTrip(t *testing.T) {
 	}
 	if got.QzoneCheck {
 		t.Error("qzone check should stay disabled after update")
+	}
+	if !got.KeywordFirst {
+		t.Error("keyword first should stay enabled after update")
 	}
 	if len(got.ExemptMembers) != 2 || got.ExemptMembers[1] != "MEMBER_OPENID_B" {
 		t.Errorf("exempt = %v", got.ExemptMembers)

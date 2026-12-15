@@ -27,7 +27,7 @@ RUN npm ci --omit=dev
 # ---------- 运行镜像（含 Node.js 供扫码绑定、Tesseract 供 OCR、ffmpeg 供视频截帧） ----------
 FROM node:22-bookworm-slim
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng ffmpeg ca-certificates \
+  && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng ffmpeg ca-certificates fonts-unifont \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=backend-builder /app/groupguard ./groupguard

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -307,6 +308,7 @@ func TestGroupAICheckRoundTrip(t *testing.T) {
 		"name":                       "测试群",
 		"enabled":                    true,
 		"keyword_check":              true,
+		"keyword_first":              true,
 		"block_links":                false,
 		"image_check":                true,
 		"video_check":                true,
@@ -339,7 +341,7 @@ func TestGroupAICheckRoundTrip(t *testing.T) {
 	if !g.AICheck || g.ViolationLimit != 3 || g.ViolationAction != "mute" ||
 		g.ViolationMuteSeconds != 1800 || g.ViolationWindowHours != 48 || g.KickLimit != 5 ||
 		!g.NicknameCheck || !g.FloodCheck || g.FloodWindowSeconds != 180 ||
-		g.FloodMaxMessages != 8 || g.FloodMuteMinutes != 15 || !g.VideoCheck || !g.GroupCardCheck || !g.QzoneCheck {
+		g.FloodMaxMessages != 8 || g.FloodMuteMinutes != 15 || !g.VideoCheck || !g.GroupCardCheck || !g.QzoneCheck || !g.KeywordFirst {
 		t.Errorf("saved group = %+v", g)
 	}
 	if len(g.CommandAdmins) != 1 || g.CommandAdmins[0] != "MEMBER_CMD" || g.CommandAllowGroupAdmins {
@@ -409,6 +411,106 @@ func TestQRBindReportsMissingNode(t *testing.T) {
 	}
 }
 
+func doMultipartRequest(t *testing.T, ts *httptest.Server, path, field, filename string, data []byte) (int, []byte) {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile(field, filename)
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	if _, err := part.Write(data); err != nil {
+		t.Fatalf("write form file: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart: %v", err)
+	}
+	req, err := http.NewRequest(http.MethodPost, ts.URL+path, &body)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("multipart request: %v", err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return resp.StatusCode, out
+}
+
+func TestWelcomeAPI(t *testing.T) {
+	_, ts, st := newTestServer(t)
+	const groupID = "GROUP_WELCOME_1"
+	if _, err := st.EnsureGroup(groupID, "", "all"); err != nil {
+		t.Fatalf("ensure group: %v", err)
+	}
+
+	status, body := doJSONRequest(t, ts, http.MethodPut, "/api/groups/"+groupID+"/welcome", map[string]any{
+		"enabled": true,
+		"text":    "欢迎加入本群",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("update welcome status = %d body = %s", status, body)
+	}
+
+	status, body = doJSONRequest(t, ts, http.MethodGet, "/api/groups", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list groups status = %d body = %s", status, body)
+	}
+	var groups []store.GroupConfig
+	if err := json.Unmarshal(body, &groups); err != nil {
+		t.Fatalf("decode groups: %v", err)
+	}
+	var found bool
+	for _, g := range groups {
+		if g.GroupID == groupID {
+			found = true
+			if !g.WelcomeEnabled || g.WelcomeText != "欢迎加入本群" {
+				t.Errorf("welcome fields = %+v", g)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("group not found in list")
+	}
+
+	pngData := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0}
+	status, body = doMultipartRequest(t, ts, "/api/groups/"+groupID+"/welcome/image", "image", "welcome.png", pngData)
+	if status != http.StatusOK {
+		t.Fatalf("upload image status = %d body = %s", status, body)
+	}
+
+	resp, err := ts.Client().Get(ts.URL + "/api/groups/" + groupID + "/welcome/image")
+	if err != nil {
+		t.Fatalf("get image: %v", err)
+	}
+	imageBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(imageBody, pngData) {
+		t.Errorf("image status=%d body=%v", resp.StatusCode, imageBody)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/png" {
+		t.Errorf("content type = %q", ct)
+	}
+
+	status, body = doJSONRequest(t, ts, http.MethodDelete, "/api/groups/"+groupID+"/welcome/image", nil)
+	if status != http.StatusOK {
+		t.Fatalf("delete image status = %d body = %s", status, body)
+	}
+	resp, err = ts.Client().Get(ts.URL + "/api/groups/" + groupID + "/welcome/image")
+	if err != nil {
+		t.Fatalf("get deleted image: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("deleted image status = %d", resp.StatusCode)
+	}
+}
+
 func TestRuleValidation(t *testing.T) {
 	_, ts, st := newTestServer(t)
 
@@ -436,6 +538,29 @@ func TestRuleValidation(t *testing.T) {
 	list, err := st.ListRules()
 	if err != nil || len(list) != 1 {
 		t.Fatalf("rules len=%d err=%v", len(list), err)
+	}
+
+	status, body = doJSONRequest(t, ts, http.MethodPost, "/api/rules", map[string]any{
+		"pattern":    "姚晨晖",
+		"match_type": "regex",
+		"action":     "recall_kick",
+		"enabled":    true,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create recall_kick rule status = %d, body = %s", status, body)
+	}
+	list, err = st.ListRules()
+	if err != nil || len(list) != 2 {
+		t.Fatalf("rules len=%d err=%v", len(list), err)
+	}
+	foundKick := false
+	for _, rule := range list {
+		if rule.Action == "recall_kick" {
+			foundKick = true
+		}
+	}
+	if !foundKick {
+		t.Errorf("recall_kick rule not saved: %+v", list)
 	}
 }
 

@@ -102,7 +102,7 @@ func (h *Handler) applyNicknameAction(ctx context.Context, ev qq.GroupMessage, g
 	}
 	var err error
 	if action == "kick" {
-		err = h.api.KickGroupMember(ctx, ev.GroupOpenID, ev.Author.MemberOpenID)
+		err = h.api.KickGroupMemberAndBlacklist(ctx, ev.GroupOpenID, ev.Author.MemberOpenID)
 	} else {
 		seconds := group.ViolationMuteSeconds
 		if seconds <= 0 {
@@ -112,6 +112,16 @@ func (h *Handler) applyNicknameAction(ctx context.Context, ev qq.GroupMessage, g
 			seconds = 30 * 24 * 3600
 		}
 		err = h.api.SetMemberMute(ctx, ev.GroupOpenID, ev.Author.MemberOpenID, time.Now().Add(time.Duration(seconds)*time.Second))
+	}
+	// 昵称本身就是广告展示位：把触发消息一并撤回，避免广告昵称继续展示在群里。
+	var failures []string
+	if err != nil {
+		failures = append(failures, err.Error())
+		h.log.Warn("群昵称处置失败", "group", ev.GroupOpenID, "member", ev.Author.MemberOpenID, "action", action, "err", err)
+	}
+	if delErr := h.api.DeleteGroupMessage(ctx, ev.GroupOpenID, ev.ID); delErr != nil {
+		failures = append(failures, "撤回失败："+delErr.Error())
+		h.log.Warn("群昵称触发消息撤回失败", "group", ev.GroupOpenID, "member", ev.Author.MemberOpenID, "err", delErr)
 	}
 	entry := store.LogEntry{
 		Ts:        time.Now().Unix(),
@@ -123,11 +133,8 @@ func (h *Handler) applyNicknameAction(ctx context.Context, ev qq.GroupMessage, g
 		Detail:    "群昵称含广告：" + detail,
 		Message:   truncateRunes(name, 200),
 		Action:    action,
-		OK:        err == nil,
-	}
-	if err != nil {
-		entry.Error = err.Error()
-		h.log.Warn("群昵称处置失败", "group", ev.GroupOpenID, "member", ev.Author.MemberOpenID, "action", action, "err", err)
+		OK:        len(failures) == 0,
+		Error:     strings.Join(failures, "；"),
 	}
 	if e := h.store.AddLog(entry); e != nil {
 		h.log.Error("写入群昵称日志失败", "err", e)

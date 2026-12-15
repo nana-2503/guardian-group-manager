@@ -20,6 +20,8 @@ type Info struct {
 	Load15       float64
 	MemTotal     uint64
 	MemAvailable uint64
+	MemFree      uint64
+	MemCached    uint64
 	ProcessRSS   uint64
 	DiskTotal    uint64
 	DiskUsed     uint64
@@ -31,7 +33,7 @@ type Info struct {
 func Collect(ctx context.Context) Info {
 	info := Info{CPUCores: runtime.NumCPU()}
 	info.CPUModel = cpuModel()
-	info.MemTotal, info.MemAvailable = memInfo()
+	info.MemTotal, info.MemAvailable, info.MemFree, info.MemCached = memInfo()
 	info.ProcessRSS = processRSS()
 	info.DiskTotal, info.DiskUsed = diskUsage("/")
 	info.Uptime = uptime()
@@ -115,11 +117,12 @@ func cpuModel() string {
 	return ""
 }
 
-func memInfo() (total, available uint64) {
+func memInfo() (total, available, free, cached uint64) {
 	data, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
-		return 0, 0
+		return 0, 0, 0, 0
 	}
+	var sreclaimable uint64
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
@@ -135,9 +138,16 @@ func memInfo() (total, available uint64) {
 			total = v * 1024
 		case "MemAvailable":
 			available = v * 1024
+		case "MemFree":
+			free = v * 1024
+		case "Cached":
+			cached = v * 1024
+		case "SReclaimable":
+			sreclaimable = v * 1024
 		}
 	}
-	return total, available
+	cached += sreclaimable
+	return total, available, free, cached
 }
 
 func processRSS() uint64 {

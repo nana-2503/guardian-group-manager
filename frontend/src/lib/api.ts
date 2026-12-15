@@ -25,7 +25,9 @@ export async function api<T>(
 ): Promise<T> {
   const headers = new Headers(init.headers)
   let body: BodyInit | undefined
-  if (init.body !== undefined) {
+  if (init.body instanceof FormData) {
+    body = init.body
+  } else if (init.body !== undefined) {
     headers.set("Content-Type", "application/json")
     body = JSON.stringify(init.body)
   }

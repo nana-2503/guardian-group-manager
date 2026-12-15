@@ -24,7 +24,7 @@ export interface Rule {
   pattern: string
   match_type: "contains" | "exact" | "regex"
   case_sensitive: boolean
-  action: "recall" | "recall_warn" | "recall_mute"
+  action: "recall" | "recall_warn" | "recall_mute" | "recall_kick"
   notice: string
   mute_seconds: number
   enabled: boolean
@@ -52,6 +52,7 @@ export interface GroupConfig {
   name: string
   enabled: boolean
   keyword_check: boolean
+  keyword_first: boolean
   block_links: boolean
   image_check: boolean
   video_check: boolean
@@ -74,12 +75,17 @@ export interface GroupConfig {
   kick_limit: number
   command_admins: string[]
   command_allow_group_admins: boolean
+  welcome_enabled: boolean
+  welcome_text: string
+  welcome_image_mime: string
+  welcome_image_updated_at: string
 }
 
 export interface GroupInput {
   name: string
   enabled: boolean
   keyword_check: boolean
+  keyword_first: boolean
   block_links: boolean
   image_check: boolean
   video_check: boolean

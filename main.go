@@ -119,6 +119,7 @@ func main() {
 	api.OnGroupMessage(handler.HandleGroupMessage)
 	api.OnGroupAdded(handler.HandleGroupAdded)
 	api.OnGroupRemoved(handler.HandleGroupRemoved)
+	api.OnMemberAdded(handler.HandleMemberAdded)
 	go api.Run(ctx)
 
 	server := web.New(st, engine, api, cfg, logger)

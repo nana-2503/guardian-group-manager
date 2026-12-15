@@ -119,7 +119,7 @@ export function QrBindDialog({
         <div className="flex flex-col items-center gap-4 py-2">
           <div className="grid size-[200px] place-items-center overflow-hidden rounded-2xl border bg-background p-3">
             {success ? (
-              <div className="flex flex-col items-center gap-2 text-emerald-600">
+              <div className="flex flex-col items-center gap-2 text-emerald-600 dark:text-emerald-400">
                 <CheckCircle2 className="size-10" />
                 <span className="text-sm font-medium">绑定成功</span>
               </div>

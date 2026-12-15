@@ -4,8 +4,21 @@
     <meta charset="UTF-8" />
     <!-- 移动端默认全局缩放 88%，桌面浏览器会忽略 viewport 设置 -->
     <meta name="viewport" content="width=device-width, initial-scale=0.88, viewport-fit=cover" />
-    <meta name="theme-color" content="#f6f7fb" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f7fb" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#12151c" />
     <title>守护者群管 · 群管机器人</title>
+    <script>
+      // 在 React 加载前应用主题，避免暗色模式闪白
+      (function () {
+        try {
+          var saved = localStorage.getItem("theme");
+          var dark =
+            saved === "dark" ||
+            (saved !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          if (dark) document.documentElement.classList.add("dark");
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

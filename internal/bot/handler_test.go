@@ -18,6 +18,7 @@ import (
 	"groupguard/internal/qq"
 	"groupguard/internal/rules"
 	"groupguard/internal/store"
+	"groupguard/internal/sysinfo"
 )
 
 type muteCall struct {
@@ -32,6 +33,14 @@ type sentCall struct {
 	replyTo string
 }
 
+type imageCall struct {
+	group    string
+	filename string
+	replyTo  string
+	sequence int
+	size     int
+}
+
 type fakeAPI struct {
 	mu        sync.Mutex
 	deleted   []string
@@ -39,6 +48,7 @@ type fakeAPI struct {
 	kicked    []string
 	sent      []sentCall
 	markdown  []sentCall
+	images    []imageCall
 	deleteErr error
 }
 
@@ -68,6 +78,28 @@ func (f *fakeAPI) SendGroupMarkdown(ctx context.Context, groupOpenID, content, r
 	defer f.mu.Unlock()
 	f.markdown = append(f.markdown, sentCall{groupOpenID, content, replyTo})
 	return nil
+}
+
+func (f *fakeAPI) SendGroupImage(ctx context.Context, groupOpenID string, image []byte, filename, replyTo string, sequence int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.images = append(f.images, imageCall{groupOpenID, filename, replyTo, sequence, len(image)})
+	return nil
+}
+
+func (f *fakeAPI) imageCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.images)
+}
+
+func (f *fakeAPI) lastImage() (imageCall, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.images) == 0 {
+		return imageCall{}, false
+	}
+	return f.images[len(f.images)-1], true
 }
 
 func (f *fakeAPI) markdownCount() int {
@@ -105,7 +137,7 @@ func (f *fakeAPI) lastNotice() (sentCall, bool) {
 	return sentCall{}, false
 }
 
-func (f *fakeAPI) KickGroupMember(ctx context.Context, groupOpenID, memberOpenID string) error {
+func (f *fakeAPI) KickGroupMemberAndBlacklist(ctx context.Context, groupOpenID, memberOpenID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.kicked = append(f.kicked, memberOpenID)
@@ -284,6 +316,26 @@ func TestKeywordRecallWithWarning(t *testing.T) {
 	}
 }
 
+func TestMentionNicknameAdRecall(t *testing.T) {
+	h, _, api := setupHandler(t)
+	// 发送者本名干净，但 @ 自己时显示名是广告（content 只有占位，真名在 mentions 里）。
+	// 修之前 ModerationText 扫不到 mentions，这条会漏网。
+	ev := testMessage("MSG_MENTION_AD", "<@MEMBER_OPENID_A> 快看", "member", "MEMBER_OPENID_A")
+	ev.Author.MemberNickname = "小明"
+	ev.Author.Username = "小明"
+	ev.Mentions = []qq.GroupMentionsUser{{
+		MemberOpenID:   "MEMBER_OPENID_A",
+		MemberNickname: "加微信 abc888",
+		Username:       "小明",
+		Scope:          "single",
+	}}
+	h.HandleGroupMessage(ev)
+
+	if deleted, _, _ := api.counts(); deleted != 1 {
+		t.Fatalf("mention ad should be recalled: deleted=%d", deleted)
+	}
+}
+
 func TestSpeakerRecordedForMemberRoster(t *testing.T) {
 	h, st, _ := setupHandler(t)
 	h.HandleGroupMessage(testMessage("SPK1", "大家好", "admin", "MEMBER_OPENID_Z"))
@@ -341,6 +393,47 @@ func TestLinkBlockingUsesWhitelist(t *testing.T) {
 	h.HandleGroupMessage(testMessage("MSG6", "白名单链接 https://docs.example.com/a", "member", "MEMBER_OPENID_A"))
 	if deleted, _, _ := api.counts(); deleted != 1 {
 		t.Errorf("whitelisted link was deleted: %d", deleted)
+	}
+}
+
+func TestRecallKickAction(t *testing.T) {
+	h, st, api := setupHandler(t)
+	if _, err := st.CreateRule(store.Rule{
+		Name: "直接移出", Pattern: "恶劣词", MatchType: "contains",
+		Action: "recall_kick", Enabled: true,
+	}); err != nil {
+		t.Fatalf("create rule: %v", err)
+	}
+	list, err := st.ListRules()
+	if err != nil {
+		t.Fatalf("list rules: %v", err)
+	}
+	if err := h.engine.Reload(list); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+
+	h.HandleGroupMessage(testMessage("KICK1", "恶劣词", "member", "MEMBER_RULE_KICK"))
+
+	deleted, muted, _ := api.counts()
+	api.mu.Lock()
+	kicked := append([]string(nil), api.kicked...)
+	api.mu.Unlock()
+	if deleted != 1 || muted != 0 {
+		t.Errorf("deleted=%d muted=%d", deleted, muted)
+	}
+	if len(kicked) != 1 || kicked[0] != "MEMBER_RULE_KICK" {
+		t.Errorf("kicked = %v", kicked)
+	}
+
+	entries, _, err := st.ListLogs(store.LogQuery{Kind: "keyword", Limit: 10})
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("keyword logs = %+v err=%v", entries, err)
+	}
+	if entries[0].Action != "recall_kick" {
+		t.Errorf("log action = %q", entries[0].Action)
+	}
+	if systemLogs, _, _ := st.ListLogs(store.LogQuery{Kind: "system", Limit: 10}); len(systemLogs) != 0 {
+		t.Errorf("rule kick should not also trigger escalation, system logs=%+v", systemLogs)
 	}
 }
 
@@ -972,14 +1065,20 @@ func TestStatusCommandForCommandAdmin(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if api.markdownCount() > 0 {
+		if api.imageCount() > 0 || api.markdownCount() > 0 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	if img, ok := api.lastImage(); ok {
+		if img.replyTo != "CMD1" || img.sequence != 1 || img.filename != "status.png" || img.size < 1000 {
+			t.Errorf("status image = %+v", img)
+		}
+		return
+	}
 	msg, ok := api.lastMarkdown()
 	if !ok {
-		t.Fatal("status command should reply with markdown")
+		t.Fatal("status command should reply with image or markdown")
 	}
 	for _, want := range []string{"守护者群管运行状态", "运行时长", "本群检测", "撤回", "服务器", "CPU", "内存", "磁盘"} {
 		if !strings.Contains(msg.content, want) {
@@ -996,6 +1095,30 @@ func TestStatusCommandForCommandAdmin(t *testing.T) {
 	}
 	if msg.replyTo != "CMD1" {
 		t.Errorf("replyTo = %q", msg.replyTo)
+	}
+}
+
+func TestBuildStatusMarkdown(t *testing.T) {
+	now := time.Date(2026, 12, 9, 13, 29, 4, 0, time.Local)
+	group := store.GroupConfig{Name: "测试群"}
+	stats := store.GroupStats{Total: 100, Recalls: 80, Today: 12, Keyword: 50, Link: 20, Image: 10, AI: 15, Nickname: 5}
+	info := sysinfo.Info{
+		CPUModel: "Test CPU", CPUCores: 8, CPUPercent: 12.5,
+		Load1: 0.4, Load5: 0.5, Load15: 0.6,
+		MemTotal: 16 << 30, MemAvailable: 8 << 30,
+		DiskTotal: 100 << 30, DiskUsed: 40 << 30,
+		Uptime: 48 * time.Hour,
+	}
+	md := buildStatusMarkdown(now.Add(-24*time.Hour), now, group, stats, info)
+	for _, want := range []string{"守护者群管运行状态", "运行时长", "本群检测", "撤回成功", "服务器", "CPU", "内存", "磁盘"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown missing %q", want)
+		}
+	}
+	for _, line := range strings.Split(strings.TrimSpace(md), "\n") {
+		if line != "" && !strings.HasPrefix(line, ">") {
+			t.Errorf("all status lines should be blockquoted, got %q", line)
+		}
 	}
 }
 
@@ -1032,13 +1155,101 @@ func TestStatusCommandAllowsGroupAdminRole(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
+		if api.imageCount() > 0 || api.markdownCount() > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if api.imageCount() == 0 && api.markdownCount() == 0 {
+		t.Fatal("group admin should be allowed by default")
+	}
+}
+
+func TestMemberAddedWelcome(t *testing.T) {
+	h, st, api := setupHandler(t)
+	const groupID = "GROUP_OPENID_1"
+	if err := st.SaveWelcome(groupID, store.WelcomeConfig{Enabled: true, Text: "欢迎加入本群"}); err != nil {
+		t.Fatalf("save welcome: %v", err)
+	}
+
+	h.HandleMemberAdded(qq.GroupMemberAdd{GroupOpenID: groupID, MemberOpenID: "NEW_MEMBER_1"})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
 		if api.markdownCount() > 0 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if api.markdownCount() == 0 {
-		t.Fatal("group admin should be allowed by default")
+	msg, ok := api.lastMarkdown()
+	if !ok {
+		t.Fatal("member should receive welcome markdown")
+	}
+	if msg.replyTo != "" {
+		t.Errorf("welcome should be active message, replyTo=%q", msg.replyTo)
+	}
+	if !strings.Contains(msg.content, `<qqbot-at-user id="NEW_MEMBER_1" />`) ||
+		!strings.Contains(msg.content, "欢迎加入本群") {
+		t.Errorf("welcome content = %q", msg.content)
+	}
+
+	// 同一成员重复事件不应重复欢迎。
+	h.HandleMemberAdded(qq.GroupMemberAdd{GroupOpenID: groupID, MemberOpenID: "NEW_MEMBER_1"})
+	time.Sleep(120 * time.Millisecond)
+	if got := api.markdownCount(); got != 1 {
+		t.Errorf("duplicate welcome count = %d", got)
+	}
+
+	// 带图片的欢迎。
+	if err := st.SaveWelcomeImage(groupID, "image/png", "welcome.png", []byte("welcome-image")); err != nil {
+		t.Fatalf("save welcome image: %v", err)
+	}
+	h.HandleMemberAdded(qq.GroupMemberAdd{GroupOpenID: groupID, MemberOpenID: "NEW_MEMBER_2"})
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if api.imageCount() > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	img, ok := api.lastImage()
+	if !ok || img.filename != "welcome.png" || img.replyTo != "" || img.size != len("welcome-image") {
+		t.Errorf("welcome image = %+v ok=%v", img, ok)
+	}
+
+	// 文字留空但有图片时，只发 @ + 图片，不补默认语。
+	if err := st.SaveWelcome(groupID, store.WelcomeConfig{Enabled: true, Text: "  "}); err != nil {
+		t.Fatalf("save empty welcome: %v", err)
+	}
+	h.HandleMemberAdded(qq.GroupMemberAdd{GroupOpenID: groupID, MemberOpenID: "NEW_MEMBER_EMPTY"})
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if api.markdownCount() > 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	msg, ok = api.lastMarkdown()
+	if !ok {
+		t.Fatal("empty text should still send mention")
+	}
+	if msg.content != `<qqbot-at-user id="NEW_MEMBER_EMPTY" />` {
+		t.Errorf("empty welcome content = %q", msg.content)
+	}
+	if got := api.imageCount(); got != 2 {
+		t.Errorf("empty text image count = %d", got)
+	}
+
+	// 关闭欢迎后不再发送。
+	if err := st.SaveWelcome(groupID, store.WelcomeConfig{Enabled: false, Text: "欢迎加入本群"}); err != nil {
+		t.Fatalf("disable welcome: %v", err)
+	}
+	h.HandleMemberAdded(qq.GroupMemberAdd{GroupOpenID: groupID, MemberOpenID: "NEW_MEMBER_3"})
+	time.Sleep(150 * time.Millisecond)
+	if got := api.markdownCount(); got != 3 {
+		t.Errorf("disabled welcome markdown count = %d", got)
+	}
+	if got := api.imageCount(); got != 2 {
+		t.Errorf("disabled welcome image count = %d", got)
 	}
 }
 
@@ -1232,7 +1443,7 @@ func TestLinkBlockedEvenWhenAINormal(t *testing.T) {
 	}
 }
 
-func TestHardSecurityKeywordsBeforeAI(t *testing.T) {
+func TestSecurityKeywordFollowsSwitch(t *testing.T) {
 	h, st, api := setupHandler(t)
 	if _, err := st.CreateRule(store.Rule{
 		Name: "灰产-渗透测试", Pattern: `(渗\s*透\s*(测\s*试|教\s*程))`,
@@ -1264,6 +1475,7 @@ func TestHardSecurityKeywordsBeforeAI(t *testing.T) {
 	}
 	g.AICheck = true
 	g.KeywordCheck = true
+	g.KeywordFirst = false
 	g.BlockLinks = false
 	g.ImageCheck = false
 	g.NicknameCheck = false
@@ -1272,20 +1484,123 @@ func TestHardSecurityKeywordsBeforeAI(t *testing.T) {
 		t.Fatalf("update group: %v", err)
 	}
 
-	// AI 认为只是技术讨论时，高风险关键词仍应直接撤回。
-	h.HandleGroupMessage(testMessage("PENTEST", "内网渗透教程", "member", "MEMBER_OPENID_A"))
-	api.mu.Lock()
-	deleted := len(api.deleted)
-	api.mu.Unlock()
-	if deleted != 1 {
-		t.Fatalf("hard keyword should be recalled before AI, deleted=%d", deleted)
+	// 开关关闭：关键词跟随原逻辑，交给 AI，AI 判正常则不撤回。
+	h.HandleGroupMessage(testMessage("PENTEST1", "内网渗透教程", "member", "MEMBER_OPENID_A"))
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if atomic.LoadInt32(&aiCalls) > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	if got := atomic.LoadInt32(&aiCalls); got != 0 {
-		t.Errorf("AI should not be called for a hard keyword, calls=%d", got)
+	time.Sleep(100 * time.Millisecond)
+	if deleted, _, _ := api.counts(); deleted != 0 {
+		t.Errorf("switch off should not block before AI, deleted=%d", deleted)
+	}
+	if got := atomic.LoadInt32(&aiCalls); got != 1 {
+		t.Fatalf("AI calls = %d, want 1", got)
+	}
+
+	// 开关打开：同一关键词立即撤回，不再调用 AI。
+	g.KeywordFirst = true
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+	h.HandleGroupMessage(testMessage("PENTEST2", "内网渗透教程", "member", "MEMBER_OPENID_B"))
+	if deleted, _, _ := api.counts(); deleted != 1 {
+		t.Errorf("switch on should recall keyword before AI, deleted=%d", deleted)
+	}
+	if got := atomic.LoadInt32(&aiCalls); got != 1 {
+		t.Errorf("AI should not be called when switch is on, calls=%d", got)
 	}
 	entries, _, err := st.ListLogs(store.LogQuery{Kind: "keyword", Limit: 10})
 	if err != nil || len(entries) == 0 || !strings.Contains(entries[0].Detail, "灰产-渗透测试") {
 		t.Errorf("keyword log = %+v err=%v", entries, err)
+	}
+}
+
+func TestKeywordFirstBeforeAI(t *testing.T) {
+	h, st, api := setupHandler(t)
+	var aiCalls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&aiCalls, 1)
+		io.WriteString(w, `{"choices":[{"message":{"content":"{\"is_ad\":false,\"category\":\"正常\"}"}}]}`)
+	}))
+	defer srv.Close()
+	mgr := ai.NewManager(nil)
+	mgr.Update(ai.Config{Enabled: true, BaseURL: srv.URL, APIKey: "sk", Model: "chat", Timeout: 5 * time.Second, MinLength: 1})
+	h.EnableAI(mgr)
+
+	g, found, err := st.GetGroup("GROUP_OPENID_1")
+	if err != nil || !found {
+		t.Fatalf("get group: found=%v err=%v", found, err)
+	}
+	g.AICheck = true
+	g.KeywordCheck = true
+	g.KeywordFirst = true
+	g.BlockLinks = false
+	g.ImageCheck = false
+	g.NicknameCheck = false
+	g.FloodCheck = false
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+
+	// 普通关键词在开关开启后也应先于 AI 执行。
+	h.HandleGroupMessage(testMessage("KWF1", "加微信 abc123", "member", "MEMBER_OPENID_A"))
+	if deleted, _, _ := api.counts(); deleted != 1 {
+		t.Fatalf("keyword should be recalled before AI, deleted=%d", deleted)
+	}
+	if got := atomic.LoadInt32(&aiCalls); got != 0 {
+		t.Errorf("AI should not be called when keyword matched first, calls=%d", got)
+	}
+	entries, _, err := st.ListLogs(store.LogQuery{Kind: "keyword", Limit: 10})
+	if err != nil || len(entries) == 0 || !strings.Contains(entries[0].Detail, "广告") {
+		t.Errorf("keyword log = %+v err=%v", entries, err)
+	}
+}
+
+func TestKeywordAfterAIWhenNotFirst(t *testing.T) {
+	h, st, api := setupHandler(t)
+	var aiCalls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&aiCalls, 1)
+		io.WriteString(w, `{"choices":[{"message":{"content":"{\"is_ad\":false,\"category\":\"正常\"}"}}]}`)
+	}))
+	defer srv.Close()
+	mgr := ai.NewManager(nil)
+	mgr.Update(ai.Config{Enabled: true, BaseURL: srv.URL, APIKey: "sk", Model: "chat", Timeout: 5 * time.Second, MinLength: 1})
+	h.EnableAI(mgr)
+
+	g, found, err := st.GetGroup("GROUP_OPENID_1")
+	if err != nil || !found {
+		t.Fatalf("get group: found=%v err=%v", found, err)
+	}
+	g.AICheck = true
+	g.KeywordCheck = true
+	g.KeywordFirst = false
+	g.BlockLinks = false
+	g.ImageCheck = false
+	g.NicknameCheck = false
+	g.FloodCheck = false
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+
+	h.HandleGroupMessage(testMessage("KWA1", "加微信 abc123", "member", "MEMBER_OPENID_A"))
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if atomic.LoadInt32(&aiCalls) > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if deleted, _, _ := api.counts(); deleted != 0 {
+		t.Errorf("keyword should wait for AI when switch is off, deleted=%d", deleted)
+	}
+	if got := atomic.LoadInt32(&aiCalls); got != 1 {
+		t.Errorf("AI calls = %d, want 1", got)
 	}
 }
 
@@ -1347,8 +1662,8 @@ func TestNicknameAdTriggersAction(t *testing.T) {
 	if _, muted, _ := api.counts(); muted != 1 {
 		t.Fatalf("nickname ad should mute once, muted=%d", muted)
 	}
-	if deleted, _, _ := api.counts(); deleted != 0 {
-		t.Errorf("nickname check should not recall messages, deleted=%d", deleted)
+	if deleted, _, _ := api.counts(); deleted != 1 {
+		t.Errorf("nickname ad should also recall the triggering message, deleted=%d", deleted)
 	}
 	logs, _, err := st.ListLogs(store.LogQuery{Kind: "nickname", Limit: 10})
 	if err != nil || len(logs) != 1 {

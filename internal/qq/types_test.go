@@ -245,6 +245,44 @@ func TestARKContactCardText(t *testing.T) {
 	}
 }
 
+func TestMentionAdText(t *testing.T) {
+	// 有人 @ 自己但 @ 显示名和本人名称不一样，广告藏在 @ 显示名里：
+	// content 只有 <@openid> 占位，真名在 mentions 中。
+	raw := `{
+		"id": "MENTION_EVENT_1",
+		"group_openid": "G1",
+		"content": "<@MEMBER_A> 快看",
+		"author": {"member_openid": "MEMBER_A", "member_nickname": "小明", "username": "小明"},
+		"mentions": [
+			{"member_openid": "MEMBER_A", "member_nickname": "加微信 abc888", "username": "小明"}
+		]
+	}`
+	var msg GroupMessage
+	if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(msg.Mentions) != 1 || msg.Mentions[0].MemberNickname != "加微信 abc888" {
+		t.Fatalf("mentions = %+v", msg.Mentions)
+	}
+	if got := msg.MentionText(); !strings.Contains(got, "加微信 abc888") {
+		t.Errorf("mention text = %q", got)
+	}
+	if got := msg.ModerationText(); !strings.Contains(got, "加微信 abc888") {
+		t.Errorf("moderation text = %q", got)
+	}
+	if got := msg.ModerationText(); !strings.Contains(got, "@加微信 abc888") {
+		t.Errorf("mention placeholder should expand, got %q", got)
+	}
+	if got := msg.LinkText(); !strings.Contains(got, "加微信 abc888") {
+		t.Errorf("link text = %q", got)
+	}
+	// @全体成员占位也要展开，避免 AI 看不懂。
+	all := GroupMessage{Content: "<@all> 早上好", Mentions: []GroupMentionsUser{{Scope: "all"}}}
+	if got := all.ModerationText(); !strings.Contains(got, "@全体成员") {
+		t.Errorf("at-all should expand, got %q", got)
+	}
+}
+
 func TestImageURLs(t *testing.T) {
 	msg := GroupMessage{
 		Attachments: []Attachment{

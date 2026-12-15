@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -67,6 +68,16 @@ func (c *Client) Run(ctx context.Context) {
 		c.setStatus(func(st *Status) { st.Connected = false })
 		if err != nil {
 			msg := err.Error()
+			// 群成员事件权限不足时，退回只订阅群消息，保证机器人仍能上线。
+			if !c.memberIntentOff.Load() && strings.Contains(msg, "intents") {
+				c.memberIntentOff.Store(true)
+				c.log.Warn("群成员事件权限不足，已关闭入群欢迎事件订阅；请在 QQ 开放平台开通群成员事件权限后重启")
+				c.setStatus(func(st *Status) { st.LastError = msg })
+				session = ""
+				seq = 0
+				backoff = time.Second
+				continue
+			}
 			c.setStatus(func(st *Status) { st.LastError = msg })
 			c.log.Warn("网关连接中断", "err", msg, "retry_in", backoff)
 		}
@@ -190,7 +201,7 @@ func (c *Client) runOnce(ctx context.Context, session *string, seq *int64, watch
 			"op": 2,
 			"d": map[string]any{
 				"token":   "QQBot " + token,
-				"intents": intentsGroupAndC2C,
+				"intents": c.gatewayIntents(),
 				"shard":   []int{0, 1},
 				"properties": map[string]string{
 					"$os":      runtime.GOOS,
@@ -312,6 +323,17 @@ func (c *Client) handleDispatch(env Envelope, ready *bool, session *string) {
 		c.dispatch(func() {
 			if c.onMessage != nil {
 				c.onMessage(msg)
+			}
+		})
+	case EventGroupMemberAdd:
+		var d GroupMemberAdd
+		if err := json.Unmarshal(env.D, &d); err != nil {
+			c.log.Warn("解析群成员加入事件失败", "err", err)
+			return
+		}
+		c.dispatch(func() {
+			if c.onMemberAdded != nil {
+				c.onMemberAdded(d)
 			}
 		})
 	case "GROUP_ADD_ROBOT":

@@ -22,6 +22,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { BotStatusBadge } from "@/components/status-badge"
+import { ThemeMenu } from "@/components/theme-menu"
 import { PAGES, type PageKey } from "@/lib/constants"
 import { cn } from "@/lib/utils"
 import type { Overview } from "@/lib/types"
@@ -81,6 +82,8 @@ export function Topbar({
           </TooltipTrigger>
           <TooltipContent>刷新状态</TooltipContent>
         </Tooltip>
+
+        <ThemeMenu />
 
         <Tooltip>
           <TooltipTrigger

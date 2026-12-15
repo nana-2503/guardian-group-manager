@@ -3,6 +3,7 @@ package qq
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,12 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
 	defaultAPIBase     = "https://api.bot.qq.com"
 	intentsGroupAndC2C = 1 << 25
+	intentsGroupMember = 1 << 24
 )
 
 // Client 封装 QQ 机器人官方 OpenAPI 与网关。
@@ -50,6 +53,9 @@ type Client struct {
 	onMessage      func(GroupMessage)
 	onGroupAdded   func(GroupAddRobot)
 	onGroupRemoved func(GroupAddRobot)
+	onMemberAdded  func(GroupMemberAdd)
+
+	memberIntentOff atomic.Bool
 }
 
 func NewClient(appID, appSecret string, log *slog.Logger) *Client {
@@ -119,6 +125,17 @@ func (c *Client) Configured() bool {
 func (c *Client) OnGroupMessage(fn func(GroupMessage))  { c.onMessage = fn }
 func (c *Client) OnGroupAdded(fn func(GroupAddRobot))   { c.onGroupAdded = fn }
 func (c *Client) OnGroupRemoved(fn func(GroupAddRobot)) { c.onGroupRemoved = fn }
+func (c *Client) OnMemberAdded(fn func(GroupMemberAdd)) { c.onMemberAdded = fn }
+
+// gatewayIntents 返回当前要订阅的网关事件位。群成员事件权限不足时，
+// Run 会自动关闭该位并重连，避免整个机器人无法上线。
+func (c *Client) gatewayIntents() int {
+	intents := intentsGroupAndC2C
+	if !c.memberIntentOff.Load() {
+		intents |= intentsGroupMember
+	}
+	return intents
+}
 
 func (c *Client) Status() Status {
 	c.statusMu.RLock()
@@ -485,6 +502,62 @@ func (c *Client) SendGroupMarkdown(ctx context.Context, groupOpenID, content, re
 	}
 	path := "/v2/groups/" + url.PathEscape(groupOpenID) + "/messages"
 	_, err := c.doJSON(ctx, http.MethodPost, path, payload)
+	return err
+}
+
+// SendGroupImage 上传图片并以富媒体消息发送。replyTo 非空时为被动回复。
+func (c *Client) SendGroupImage(ctx context.Context, groupOpenID string, image []byte, filename, replyTo string, sequence int) error {
+	if len(image) == 0 {
+		return errors.New("图片内容为空")
+	}
+	// 官方二进制直传上限 5MB，超过时需改用分片上传。
+	if len(image) > 5<<20 {
+		return errors.New("图片超过 5MB，无法通过二进制上传")
+	}
+	if strings.TrimSpace(filename) == "" {
+		filename = "image.png"
+	}
+	if sequence <= 0 {
+		sequence = 1
+	}
+	upload := map[string]any{
+		"file_type":    1,
+		"file_name":    filename,
+		"file_data":    base64.StdEncoding.EncodeToString(image),
+		"srv_send_msg": false,
+	}
+	path := "/v2/groups/" + url.PathEscape(groupOpenID) + "/files"
+	raw, err := c.doJSON(ctx, http.MethodPost, path, upload)
+	if err != nil {
+		return err
+	}
+	var uploadResp struct {
+		FileInfo string `json:"file_info"`
+		Data     struct {
+			FileInfo string `json:"file_info"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &uploadResp); err != nil {
+		return fmt.Errorf("解析图片上传响应失败：%w", err)
+	}
+	fileInfo := uploadResp.FileInfo
+	if fileInfo == "" {
+		fileInfo = uploadResp.Data.FileInfo
+	}
+	if fileInfo == "" {
+		return errors.New("图片上传未返回 file_info")
+	}
+
+	payload := map[string]any{
+		"msg_type": 7,
+		"media":    map[string]string{"file_info": fileInfo},
+	}
+	if replyTo != "" {
+		payload["msg_id"] = replyTo
+		payload["msg_seq"] = sequence
+	}
+	path = "/v2/groups/" + url.PathEscape(groupOpenID) + "/messages"
+	_, err = c.doJSON(ctx, http.MethodPost, path, payload)
 	return err
 }
 

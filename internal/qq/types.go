@@ -355,24 +355,82 @@ type MsgElement struct {
 }
 
 type GroupMessage struct {
-	ID          string       `json:"id"`
-	Author      GroupUser    `json:"author"`
-	Content     string       `json:"content"`
-	GroupOpenID string       `json:"group_openid"`
-	Timestamp   string       `json:"timestamp"`
-	MessageType int          `json:"message_type"`
-	Attachments []Attachment `json:"attachments"`
-	ARKData     *ARKData     `json:"ark_data"`
-	Elements    []MsgElement `json:"msg_elements"`
+	ID          string              `json:"id"`
+	Author      GroupUser           `json:"author"`
+	Content     string              `json:"content"`
+	GroupOpenID string              `json:"group_openid"`
+	Timestamp   string              `json:"timestamp"`
+	MessageType int                 `json:"message_type"`
+	Attachments []Attachment        `json:"attachments"`
+	Mentions    []GroupMentionsUser `json:"mentions"`
+	ARKData     *ARKData            `json:"ark_data"`
+	Elements    []MsgElement        `json:"msg_elements"`
 
 	// EventType 由网关填充，用于区分全量消息和 @ 消息。
 	EventType string `json:"-"`
 }
 
-// ModerationText 返回用于关键词检测的文本，包含正文、卡片文字与聊天记录/引用等嵌套元素。
+// GroupMentionsUser 是消息中 @ 的用户（content 里只剩 <@member_openid> 占位，真名在这里）。
+type GroupMentionsUser struct {
+	ID             string `json:"id"`
+	Username       string `json:"username"`
+	Bot            bool   `json:"bot"`
+	MemberOpenID   string `json:"member_openid"`
+	MemberRole     string `json:"member_role"`
+	IsYou          bool   `json:"is_you"`
+	Scope          string `json:"scope"`
+	MemberNickname string `json:"member_nickname"`
+}
+
+// MentionText 返回 @ 目标的展示名（QQ 昵称 + 群名片），用于关键词/链接检测。
+// 有人把广告藏在 @ 显示名里：@ 自己但显示名和自己本名不一样，content 里只有 <@openid> 占位，不扫这里就会漏检。
+func (m *GroupMessage) MentionText() string {
+	if len(m.Mentions) == 0 {
+		return ""
+	}
+	seen := make(map[string]bool)
+	parts := make([]string, 0, len(m.Mentions)*2)
+	for _, u := range m.Mentions {
+		if name := strings.TrimSpace(u.MemberNickname); name != "" && !seen[name] {
+			seen[name] = true
+			parts = append(parts, name)
+		}
+		if name := strings.TrimSpace(u.Username); name != "" && !seen[name] {
+			seen[name] = true
+			parts = append(parts, name)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// expandMentions 把 content 里的 <@member_openid> 占位替换成 @展示名，方便 AI/关键词理解。
+func (m *GroupMessage) expandMentions(content string) string {
+	if content == "" || len(m.Mentions) == 0 {
+		return content
+	}
+	for _, u := range m.Mentions {
+		if u.MemberOpenID == "" {
+			continue
+		}
+		name := strings.TrimSpace(u.MemberNickname)
+		if name == "" {
+			name = strings.TrimSpace(u.Username)
+		}
+		if name == "" {
+			continue
+		}
+		content = strings.ReplaceAll(content, "<@"+u.MemberOpenID+">", "@"+name)
+	}
+	return strings.ReplaceAll(content, "<@all>", "@全体成员")
+}
+
+// ModerationText 返回用于关键词检测的文本，包含正文、@目标展示名、卡片文字与聊天记录/引用等嵌套元素。
 func (m *GroupMessage) ModerationText() string {
-	parts := make([]string, 0, 4)
+	parts := make([]string, 0, 5)
 	if t := strings.TrimSpace(m.Content); t != "" {
+		parts = append(parts, t)
+	}
+	if t := strings.TrimSpace(m.MentionText()); t != "" {
 		parts = append(parts, t)
 	}
 	if t := m.ARKData.Text(); t != "" {
@@ -381,7 +439,8 @@ func (m *GroupMessage) ModerationText() string {
 	for _, el := range m.Elements {
 		collectElementText(&el, &parts)
 	}
-	return strings.TrimSpace(strings.Join(parts, "\n"))
+	// 嵌套元素里也可能有 <@openid> 占位，统一展开成 @展示名。
+	return strings.TrimSpace(m.expandMentions(strings.Join(parts, "\n")))
 }
 
 func collectElementText(el *MsgElement, parts *[]string) {
@@ -498,11 +557,14 @@ func looksLikeQzoneText(text string) bool {
 		strings.Contains(s, "qzone")
 }
 
-// LinkText 返回用于链接检测的文本：正文、卡片跳转链接与嵌套元素。
-// 不包含附件 URL，避免把 QQ 图片/文件的 CDN 地址误判为违规链接。
+// LinkText 返回用于链接检测的文本：正文、@目标展示名、卡片跳转链接与嵌套元素。
+// @ 显示名里也可能藏链接/微信号，一起送检。
 func (m *GroupMessage) LinkText() string {
-	parts := make([]string, 0, 3)
+	parts := make([]string, 0, 4)
 	if t := strings.TrimSpace(m.Content); t != "" {
+		parts = append(parts, t)
+	}
+	if t := strings.TrimSpace(m.MentionText()); t != "" {
 		parts = append(parts, t)
 	}
 	if u := m.ARKData.JumpURL(); u != "" {
@@ -511,7 +573,7 @@ func (m *GroupMessage) LinkText() string {
 	for _, el := range m.Elements {
 		collectElementLinks(&el, &parts)
 	}
-	return strings.Join(parts, "\n")
+	return m.expandMentions(strings.Join(parts, "\n"))
 }
 
 func collectElementLinks(el *MsgElement, parts *[]string) {
@@ -661,9 +723,18 @@ type GroupAddRobot struct {
 	Timestamp      int64  `json:"timestamp"`
 }
 
+// GroupMemberAdd 是群成员加入事件。
+type GroupMemberAdd struct {
+	Timestamp        int64  `json:"timestamp"`
+	GroupOpenID      string `json:"group_openid"`
+	MemberOpenID     string `json:"member_openid"`
+	UnionGroupOpenID string `json:"union_group_openid"`
+}
+
 const (
 	EventGroupMessage   = "GROUP_MESSAGE_CREATE"
 	EventGroupAtMessage = "GROUP_AT_MESSAGE_CREATE"
+	EventGroupMemberAdd = "GROUP_MEMBER_ADD"
 )
 
 type BotInfo struct {

@@ -3,7 +3,7 @@ package store
 // 内置敏感词规则。首次启动或内置规则版本升级时补齐缺失项，
 // 已存在同名规则不会被覆盖，避免冲掉管理员调整过的动作或文案。
 
-const defaultRulesVersion = "2026-12-05.1"
+const defaultRulesVersion = "2026-12-15.1"
 
 type builtinRule struct {
 	Name        string
@@ -234,6 +234,19 @@ var builtinRules = []builtinRule{
 		Name:      "灰产-DDoS/CC攻击",
 		Pattern:   `(?i)(d\s*d\s*o\s*s\s*(攻\s*击|压\s*测|接\s*单|平\s*台|服\s*务|工\s*具|教\s*程|代\s*理|业\s*务)|(接\s*单|有\s*偿|收\s*费|代\s*打|代\s*做)\s*d\s*d\s*o\s*s|c\s*c\s*(攻\s*击|压\s*测|接\s*单|平\s*台|服\s*务|工\s*具|教\s*程|代\s*理)|分\s*布\s*式\s*拒\s*绝\s*服\s*务|流\s*量\s*攻\s*击|s\s*y\s*n\s*fl\s*ood|u\s*d\s*p\s*fl\s*ood|h\s*t\s*t\s*p\s*fl\s*ood|t\s*c\s*p\s*fl\s*ood|压\s*测\s*攻\s*击|攻\s*击\s*(网\s*站|平\s*台|服\s*务\s*器|站\s*点)|打\s*(死|瘫|崩)\s*(网\s*站|平\s*台|服\s*务\s*器)|(接\s*单|有\s*偿|收\s*费|代\s*打|代\s*做)\s*(攻\s*击|打\s*站))`,
 		MatchType: "regex",
+		Action:    "recall",
+	},
+	{
+		Name:      "敏感-人名-姚晨晖/姚晨辉",
+		Pattern:   `(姚[\s\p{P}\p{S}\p{Cf}]*晨[\s\p{P}\p{S}\p{Cf}]*[晖辉])`,
+		MatchType: "regex",
+		Action:    "recall_kick",
+	},
+	{
+		// 学安途归国材料代办：常以合并转发形式刷屏，末尾带 "strom" 等无意义后缀逃避匹配。
+		Name:      "灰产-代办办证-学安途",
+		Pattern:   `学安途`,
+		MatchType: "contains",
 		Action:    "recall",
 	},
 }

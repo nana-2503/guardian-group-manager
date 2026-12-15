@@ -8,6 +8,7 @@ export const ACTION_LABELS: Record<string, string> = {
   recall: "撤回",
   recall_warn: "撤回 + 警告",
   recall_mute: "撤回 + 警告 + 禁言",
+  recall_kick: "撤回 + 移出并拉黑",
 }
 
 export const KIND_LABELS: Record<string, string> = {

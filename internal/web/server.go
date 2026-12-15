@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -96,6 +97,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/rules/{id}", s.handleRuleDelete)
 	mux.HandleFunc("GET /api/groups", s.handleGroupList)
 	mux.HandleFunc("PUT /api/groups/{id}", s.handleGroupUpdate)
+	mux.HandleFunc("PUT /api/groups/{id}/welcome", s.handleWelcomeUpdate)
+	mux.HandleFunc("GET /api/groups/{id}/welcome/image", s.handleWelcomeImage)
+	mux.HandleFunc("POST /api/groups/{id}/welcome/image", s.handleWelcomeImageUpload)
+	mux.HandleFunc("DELETE /api/groups/{id}/welcome/image", s.handleWelcomeImageDelete)
 	mux.HandleFunc("GET /api/groups/{id}/members", s.handleGroupMembers)
 	mux.HandleFunc("POST /api/groups/{id}/members/{member}/kick", s.handleKickMember)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
@@ -354,7 +359,7 @@ func (in *ruleInput) normalize() error {
 	switch in.Action {
 	case "", "recall":
 		in.Action = "recall"
-	case "recall_warn", "recall_mute":
+	case "recall_warn", "recall_mute", "recall_kick":
 	default:
 		return fmt.Errorf("不支持的处理动作: %s", in.Action)
 	}
@@ -495,6 +500,7 @@ type groupInput struct {
 	Name                    string   `json:"name"`
 	Enabled                 bool     `json:"enabled"`
 	KeywordCheck            bool     `json:"keyword_check"`
+	KeywordFirst            bool     `json:"keyword_first"`
 	BlockLinks              bool     `json:"block_links"`
 	ImageCheck              bool     `json:"image_check"`
 	VideoCheck              bool     `json:"video_check"`
@@ -523,7 +529,21 @@ func (s *Server) handleGroupList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "读取群列表失败："+err.Error())
 		return
 	}
+	for i := range groups {
+		groups[i] = s.withWelcome(groups[i])
+	}
 	writeJSON(w, http.StatusOK, groups)
+}
+
+// withWelcome 把新人欢迎配置附加到群对象，供前端展示。
+func (s *Server) withWelcome(g store.GroupConfig) store.GroupConfig {
+	if welcome, found, err := s.store.GetWelcome(g.GroupID); err == nil && found {
+		g.WelcomeEnabled = welcome.Enabled
+		g.WelcomeText = welcome.Text
+		g.WelcomeImageMime = welcome.ImageMime
+		g.WelcomeImageUpdatedAt = welcome.ImageUpdatedAt
+	}
+	return g
 }
 
 func (s *Server) handleGroupUpdate(w http.ResponseWriter, r *http.Request) {
@@ -558,6 +578,7 @@ func (s *Server) handleGroupUpdate(w http.ResponseWriter, r *http.Request) {
 	existing.Name = name
 	existing.Enabled = in.Enabled
 	existing.KeywordCheck = in.KeywordCheck
+	existing.KeywordFirst = in.KeywordFirst
 	existing.BlockLinks = in.BlockLinks
 	existing.ImageCheck = in.ImageCheck
 	existing.VideoCheck = in.VideoCheck
@@ -651,7 +672,137 @@ func (s *Server) handleGroupUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "更新群配置失败："+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, existing)
+	writeJSON(w, http.StatusOK, s.withWelcome(existing))
+}
+
+// ---------- welcome ----------
+
+type welcomeInput struct {
+	Enabled bool   `json:"enabled"`
+	Text    string `json:"text"`
+}
+
+func (s *Server) handleWelcomeUpdate(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathOpenID(w, r)
+	if !ok {
+		return
+	}
+	if _, found, err := s.store.GetGroup(id); err != nil || !found {
+		writeError(w, http.StatusNotFound, "群不存在，请先把机器人添加到群聊")
+		return
+	}
+	var in welcomeInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	in.Text = strings.TrimSpace(in.Text)
+	if len([]rune(in.Text)) > 500 {
+		writeError(w, http.StatusBadRequest, "欢迎文字不能超过 500 字")
+		return
+	}
+	if err := s.store.SaveWelcome(id, store.WelcomeConfig{Enabled: in.Enabled, Text: in.Text}); err != nil {
+		writeError(w, http.StatusInternalServerError, "保存欢迎设置失败："+err.Error())
+		return
+	}
+	welcome, _, _ := s.store.GetWelcome(id)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":          welcome.Enabled,
+		"text":             welcome.Text,
+		"image_mime":       welcome.ImageMime,
+		"image_updated_at": welcome.ImageUpdatedAt,
+	})
+}
+
+func (s *Server) handleWelcomeImage(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathOpenID(w, r)
+	if !ok {
+		return
+	}
+	mime, _, data, found, err := s.store.GetWelcomeImage(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取欢迎图片失败："+err.Error())
+		return
+	}
+	if !found || len(data) == 0 {
+		writeError(w, http.StatusNotFound, "尚未上传欢迎图片")
+		return
+	}
+	if mime != "image/png" && mime != "image/jpeg" {
+		mime = http.DetectContentType(data)
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Cache-Control", "private, max-age=60")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleWelcomeImageUpload(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathOpenID(w, r)
+	if !ok {
+		return
+	}
+	if _, found, err := s.store.GetGroup(id); err != nil || !found {
+		writeError(w, http.StatusNotFound, "群不存在，请先把机器人添加到群聊")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 6<<20)
+	if err := r.ParseMultipartForm(6 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "图片读取失败，请上传不超过 5MB 的 PNG/JPG")
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	file, _, err := r.FormFile("image")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "请选择要上传的图片")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 5<<20+1))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "读取图片失败："+err.Error())
+		return
+	}
+	if len(data) == 0 {
+		writeError(w, http.StatusBadRequest, "图片内容为空")
+		return
+	}
+	if len(data) > 5<<20 {
+		writeError(w, http.StatusBadRequest, "图片不能超过 5MB")
+		return
+	}
+	mime := http.DetectContentType(data)
+	filename := "welcome.png"
+	if mime == "image/jpeg" {
+		filename = "welcome.jpg"
+	} else if mime != "image/png" {
+		writeError(w, http.StatusBadRequest, "仅支持 PNG/JPG 图片")
+		return
+	}
+	if err := s.store.SaveWelcomeImage(id, mime, filename, data); err != nil {
+		writeError(w, http.StatusInternalServerError, "保存欢迎图片失败："+err.Error())
+		return
+	}
+	welcome, _, _ := s.store.GetWelcome(id)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mime":             welcome.ImageMime,
+		"updated_at":       welcome.ImageUpdatedAt,
+		"image_updated_at": welcome.ImageUpdatedAt,
+	})
+}
+
+func (s *Server) handleWelcomeImageDelete(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathOpenID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.store.DeleteWelcomeImage(id); err != nil {
+		writeError(w, http.StatusInternalServerError, "删除欢迎图片失败："+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // ---------- group members ----------

@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react"
-import { ChevronLeft, ChevronRight, Copy } from "lucide-react"
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react"
+import { ChevronLeft, ChevronRight, Copy, ImagePlus, Trash2 } from "lucide-react"
 import { toast } from "@/lib/toast"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -27,10 +27,12 @@ import { api, copyText, errorMessage } from "@/lib/api"
 import { MEMBER_ROLE_LABELS } from "@/lib/constants"
 import type { GroupConfig, GroupInput, GroupMember, GroupMembersResult } from "@/lib/types"
 
-export async function saveGroup(group: GroupConfig, patch: Partial<GroupInput>): Promise<GroupConfig> {  const payload: GroupInput = {
+export async function saveGroup(group: GroupConfig, patch: Partial<GroupInput>): Promise<GroupConfig> {
+  const payload: GroupInput = {
     name: group.name,
     enabled: group.enabled,
     keyword_check: group.keyword_check,
+    keyword_first: group.keyword_first,
     block_links: group.block_links,
     image_check: group.image_check,
     video_check: group.video_check,
@@ -56,6 +58,33 @@ export async function saveGroup(group: GroupConfig, patch: Partial<GroupInput>):
   return api<GroupConfig>(`/api/groups/${encodeURIComponent(group.group_id)}`, {
     method: "PUT",
     body: payload,
+  })
+}
+
+export function welcomeImageURL(groupID: string, version: string) {
+  const v = version ? `?v=${encodeURIComponent(version)}` : ""
+  return `/api/groups/${encodeURIComponent(groupID)}/welcome/image${v}`
+}
+
+async function saveWelcome(groupID: string, enabled: boolean, text: string) {
+  return api(`/api/groups/${encodeURIComponent(groupID)}/welcome`, {
+    method: "PUT",
+    body: { enabled, text },
+  })
+}
+
+async function uploadWelcomeImage(groupID: string, file: File) {
+  const form = new FormData()
+  form.append("image", file)
+  return api<{ mime: string; updated_at: string }>(
+    `/api/groups/${encodeURIComponent(groupID)}/welcome/image`,
+    { method: "POST", body: form },
+  )
+}
+
+async function deleteWelcomeImage(groupID: string) {
+  return api(`/api/groups/${encodeURIComponent(groupID)}/welcome/image`, {
+    method: "DELETE",
   })
 }
 
@@ -489,6 +518,204 @@ export function GroupCommandDialog({
             />
             <p className="text-xs text-muted-foreground">
               名单内成员即使不是群管理员也可以使用命令；可用逗号、空格或换行分隔。
+            </p>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? "保存中…" : "保存"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function GroupWelcomeDialog({
+  open,
+  onOpenChange,
+  group,
+  onSaved,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  group: GroupConfig | null
+  onSaved: () => void
+}) {
+  const [enabled, setEnabled] = useState(false)
+  const [text, setText] = useState("")
+  const [imageMime, setImageMime] = useState("")
+  const [imageVersion, setImageVersion] = useState("")
+  const [file, setFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState("")
+  const [saving, setSaving] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!open || !group) return
+    setEnabled(group.welcome_enabled)
+    setText(group.welcome_text ?? "")
+    setImageMime(group.welcome_image_mime ?? "")
+    setImageVersion(group.welcome_image_updated_at ?? "")
+    setFile(null)
+    setPreview(
+      group.welcome_image_mime
+        ? welcomeImageURL(group.group_id, group.welcome_image_updated_at ?? "")
+        : "",
+    )
+  }, [open, group])
+
+  useEffect(() => {
+    if (!file) return
+    const url = URL.createObjectURL(file)
+    setPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+
+  function pickFile() {
+    fileInput.current?.click()
+  }
+
+  function onFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const picked = event.target.files?.[0]
+    event.target.value = ""
+    if (!picked) return
+    if (!["image/png", "image/jpeg"].includes(picked.type)) {
+      toast.error("仅支持 PNG / JPG 图片")
+      return
+    }
+    if (picked.size > 5 * 1024 * 1024) {
+      toast.error("图片不能超过 5MB")
+      return
+    }
+    setFile(picked)
+  }
+
+  function cancelFile() {
+    setFile(null)
+    setPreview(
+      imageMime && group ? welcomeImageURL(group.group_id, imageVersion) : "",
+    )
+  }
+
+  async function removeImage() {
+    if (!group) return
+    if (file) {
+      cancelFile()
+      return
+    }
+    try {
+      await deleteWelcomeImage(group.group_id)
+      setImageMime("")
+      setImageVersion("")
+      setPreview("")
+      toast.success("欢迎图片已删除")
+      onSaved()
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!group) return
+    setSaving(true)
+    try {
+      await saveWelcome(group.group_id, enabled, text)
+      if (file) {
+        const uploaded = await uploadWelcomeImage(group.group_id, file)
+        setImageMime(uploaded.mime)
+        setImageVersion(uploaded.updated_at)
+      }
+      toast.success("新人欢迎设置已保存")
+      onSaved()
+      onOpenChange(false)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>新人入群欢迎 · {group?.name || "未备注的群"}</DialogTitle>
+          <DialogDescription>
+            新成员入群时自动 @ 对方，可发送自定义文字和图片。文字留空时只发 @ + 图片。需要机器人具备群成员事件权限。
+          </DialogDescription>
+        </DialogHeader>
+
+        <form className="space-y-4" onSubmit={submit}>
+          <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+            <span className="space-y-0.5">
+              <span className="block text-sm font-medium">启用新人入群欢迎</span>
+              <span className="block text-xs text-muted-foreground">
+                关闭后不发送任何欢迎消息。
+              </span>
+            </span>
+            <Switch
+              checked={enabled}
+              onCheckedChange={setEnabled}
+              aria-label="启用新人入群欢迎"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="welcome-text">欢迎文字</Label>
+            <Textarea
+              id="welcome-text"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={4}
+              maxLength={500}
+              placeholder="例如：欢迎加入本群，请先阅读群公告～"
+            />
+            <p className="text-xs text-muted-foreground">
+              会自动在文字前 @ 新成员；留空时只 @ 对方，不发送文字。
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label>欢迎图片（可选）</Label>
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/png,image/jpeg"
+              className="hidden"
+              onChange={onFileChange}
+            />
+            {preview ? (
+              <div className="space-y-2">
+                <img
+                  src={preview}
+                  alt="欢迎图片预览"
+                  className="max-h-48 w-full rounded-lg border object-contain"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={pickFile}>
+                    <ImagePlus />
+                    重新选择
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void removeImage()}>
+                    <Trash2 />
+                    {file ? "取消选择" : "删除图片"}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button type="button" variant="outline" className="w-full" onClick={pickFile}>
+                <ImagePlus />
+                选择图片
+              </Button>
+            )}
+            <p className="text-xs text-muted-foreground">
+              支持 PNG / JPG，最大 5MB；有文字时先发文字再发图片，文字留空时只发 @ + 图片。
             </p>
           </div>
 

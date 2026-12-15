@@ -119,7 +119,7 @@ export function RulesPage() {
     <div className="space-y-5">
       <PageHeader
         title="关键词"
-        description="按「包含 / 完全匹配 / 正则」命中后自动撤回、警告或禁言。"
+        description="按「包含 / 完全匹配 / 正则」命中后自动撤回、警告、禁言或移出并拉黑。"
         badges={
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
             <ListChecks className="size-3.5" />

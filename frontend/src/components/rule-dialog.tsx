@@ -17,7 +17,12 @@ import { api, errorMessage } from "@/lib/api"
 import type { Rule, RuleInput } from "@/lib/types"
 
 const MATCH_ITEMS = { contains: "包含关键词", exact: "完全匹配", regex: "正则表达式" }
-const ACTION_ITEMS = { recall: "仅撤回", recall_warn: "撤回 + 警告", recall_mute: "撤回 + 警告 + 禁言" }
+const ACTION_ITEMS = {
+  recall: "仅撤回",
+  recall_warn: "撤回 + 警告",
+  recall_mute: "撤回 + 警告 + 禁言",
+  recall_kick: "撤回 + 移出并拉黑",
+}
 
 const EMPTY: RuleInput = {
   name: "",
@@ -95,7 +100,7 @@ export function RuleDialog({
         <DialogHeader>
           <DialogTitle>{rule ? "编辑关键词" : "新增关键词"}</DialogTitle>
           <DialogDescription>
-            命中关键词后，机器人会按设定的动作处理消息；警告文案不能包含链接。
+            命中关键词后，机器人会按设定的动作处理消息（警告 / 禁言 / 移出群并拉黑）；警告文案不能包含链接。
           </DialogDescription>
         </DialogHeader>
 

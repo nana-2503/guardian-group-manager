@@ -19,21 +19,15 @@ import (
 type ModeratorAPI interface {
 	DeleteGroupMessage(ctx context.Context, groupOpenID, messageID string) error
 	SetMemberMute(ctx context.Context, groupOpenID, memberOpenID string, until time.Time) error
-	KickGroupMember(ctx context.Context, groupOpenID, memberOpenID string) error
+	KickGroupMemberAndBlacklist(ctx context.Context, groupOpenID, memberOpenID string) error
 	SendGroupMessage(ctx context.Context, groupOpenID, content, replyTo string) error
 	SendGroupMarkdown(ctx context.Context, groupOpenID, content, replyTo string) error
+	SendGroupImage(ctx context.Context, groupOpenID string, image []byte, filename, replyTo string, sequence int) error
 }
 
 type ImageRecognizer interface {
 	Download(ctx context.Context, imageURL string) ([]byte, error)
 	Recognize(ctx context.Context, image []byte) (string, error)
-}
-
-// hardKeywordRules 是需要先于 AI 执行的高风险关键词规则。
-// 即使 AI 认为只是技术讨论，命中这些规则也会直接按关键词规则处置。
-var hardKeywordRules = map[string]struct{}{
-	"灰产-渗透测试":      {},
-	"灰产-DDoS/CC攻击": {},
 }
 
 // FrameExtractor 下载视频并截取首帧，供 AI 视觉或本地 OCR 审核。
@@ -64,6 +58,9 @@ type Handler struct {
 
 	seenMu sync.Mutex
 	seen   map[string]time.Time
+
+	welcomeMu   sync.Mutex
+	welcomeSeen map[string]time.Time
 }
 
 func NewHandler(st *store.Store, engine *rules.Engine, api ModeratorAPI, log *slog.Logger) *Handler {
@@ -82,6 +79,7 @@ func NewHandler(st *store.Store, engine *rules.Engine, api ModeratorAPI, log *sl
 
 		nickChecked: make(map[string]nicknameState),
 		flood:       make(map[string][]time.Time),
+		welcomeSeen: make(map[string]time.Time),
 	}
 }
 
@@ -212,13 +210,10 @@ func (h *Handler) HandleGroupMessage(ev qq.GroupMessage) {
 		}
 	}
 
-	// 高风险关键词先于 AI 执行：渗透测试、DDoS/CC 攻击等。
-	if group.KeywordCheck {
+	// 关键词先于 AI：开启后所有关键词规则优先执行，命中直接处置。
+	if group.KeywordCheck && group.KeywordFirst {
 		if text := ev.ModerationText(); text != "" {
-			if rule, hit := h.engine.MatchFiltered(text, func(r store.Rule) bool {
-				_, ok := hardKeywordRules[r.Name]
-				return ok
-			}); hit {
+			if rule, hit := h.engine.Match(text); hit {
 				action := rule.Action
 				if action == "" {
 					action = "recall"
@@ -549,6 +544,14 @@ func (h *Handler) handleViolation(ev qq.GroupMessage, group store.GroupConfig, k
 		failures = append(failures, "撤回失败："+delErr.Error())
 	}
 
+	// 按规则直接移出群聊：先撤回消息，再执行移出，失败也保留撤回结果。
+	if action == "recall_kick" {
+		if err := h.api.KickGroupMemberAndBlacklist(ctx, ev.GroupOpenID, ev.Author.MemberOpenID); err != nil {
+			h.log.Warn("移出群聊并拉黑失败", "group", ev.GroupOpenID, "member", ev.Author.MemberOpenID, "err", err)
+			failures = append(failures, "移出群聊并拉黑失败："+err.Error())
+		}
+	}
+
 	entry := store.LogEntry{
 		Ts:        time.Now().Unix(),
 		GroupID:   ev.GroupOpenID,
@@ -566,7 +569,7 @@ func (h *Handler) handleViolation(ev qq.GroupMessage, group store.GroupConfig, k
 		h.log.Error("写入处理日志失败", "err", err)
 	}
 
-	if escalate || forceKick {
+	if action != "recall_kick" && (escalate || forceKick) {
 		h.applyEscalation(ctx, group, ev, currentCount, forceKick)
 	}
 
@@ -609,8 +612,8 @@ func (h *Handler) applyEscalation(ctx context.Context, group store.GroupConfig, 
 	detail := ""
 	var err error
 	if action == "kick" {
-		err = h.api.KickGroupMember(ctx, ev.GroupOpenID, ev.Author.MemberOpenID)
-		detail = fmt.Sprintf("违规累计 %d 次，已移出群聊", count)
+		err = h.api.KickGroupMemberAndBlacklist(ctx, ev.GroupOpenID, ev.Author.MemberOpenID)
+		detail = fmt.Sprintf("违规累计 %d 次，已移出群聊并加入黑名单", count)
 	} else {
 		seconds := group.ViolationMuteSeconds
 		if seconds <= 0 {

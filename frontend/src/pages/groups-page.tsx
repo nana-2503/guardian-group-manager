@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Info, Pencil, RefreshCw, ShieldAlert, Terminal, UserCog, Users } from "lucide-react"
+import { Info, Pencil, RefreshCw, ShieldAlert, Terminal, UserCog, Users, PartyPopper } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -22,6 +22,7 @@ import {
   GroupMembersDialog,
   GroupPolicyDialog,
   GroupRenameDialog,
+  GroupWelcomeDialog,
   saveGroup,
 } from "@/components/group-dialogs"
 import { toast } from "@/lib/toast"
@@ -31,6 +32,7 @@ import type { GroupConfig, GroupInput } from "@/lib/types"
 type ToggleKey =
   | "enabled"
   | "keyword_check"
+  | "keyword_first"
   | "block_links"
   | "image_check"
   | "video_check"
@@ -44,12 +46,13 @@ type ToggleKey =
 const TOGGLES: Array<{ key: ToggleKey; label: string; hint?: string }> = [
   { key: "enabled", label: "启用管理" },
   { key: "keyword_check", label: "关键词过滤" },
+  { key: "keyword_first", label: "关键词先于 AI" },
+  { key: "ai_check", label: "AI 检测" },
   { key: "block_links", label: "禁止链接" },
   { key: "image_check", label: "图片/视频检测" },
   { key: "video_check", label: "禁止视频" },
   { key: "group_card_check", label: "禁止群名片" },
   { key: "qzone_check", label: "禁止空间分享" },
-  { key: "ai_check", label: "AI 检测" },
   { key: "nickname_check", label: "群昵称检测" },
   { key: "flood_check", label: "刷屏检测" },
   { key: "exempt_admins", label: "管理员免检" },
@@ -63,6 +66,7 @@ export function GroupsPage() {
   const [viewingMembers, setViewingMembers] = useState<GroupConfig | null>(null)
   const [policyGroup, setPolicyGroup] = useState<GroupConfig | null>(null)
   const [commandGroup, setCommandGroup] = useState<GroupConfig | null>(null)
+  const [welcomeGroup, setWelcomeGroup] = useState<GroupConfig | null>(null)
 
   const load = useCallback(async (notify = false) => {
     setLoading(true)
@@ -206,6 +210,15 @@ export function GroupsPage() {
                   <Terminal />
                   命令
                 </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setWelcomeGroup(group)}
+                  aria-label={`${group.name || group.group_id} 新人欢迎`}
+                >
+                  <PartyPopper />
+                  欢迎
+                </Button>
                 <Button variant="outline" size="sm" onClick={() => setExempting(group)}>
                   <UserCog />
                   豁免成员
@@ -247,6 +260,12 @@ export function GroupsPage() {
         onOpenChange={(open) => !open && setCommandGroup(null)}
         group={commandGroup}
         onSaved={replaceGroup}
+      />
+      <GroupWelcomeDialog
+        open={welcomeGroup !== null}
+        onOpenChange={(open) => !open && setWelcomeGroup(null)}
+        group={welcomeGroup}
+        onSaved={() => void load()}
       />
     </div>
   )
