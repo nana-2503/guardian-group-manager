@@ -717,3 +717,97 @@ func TestServesIndex(t *testing.T) {
 		t.Errorf("index body does not contain brand, len=%d", len(body))
 	}
 }
+
+func TestBackupExportImportEndpoints(t *testing.T) {
+	s, ts, st := newTestServer(t)
+
+	if _, err := st.CreateRule(store.Rule{
+		Name: "备份规则", Pattern: "测试广告词", MatchType: "contains", Action: "recall", Enabled: true,
+	}); err != nil {
+		t.Fatalf("create rule: %v", err)
+	}
+	if _, err := st.EnsureGroup("G_BACKUP_WEB", "网页备份测试群", "all"); err != nil {
+		t.Fatalf("ensure group: %v", err)
+	}
+	if err := st.SaveWelcome("G_BACKUP_WEB", store.WelcomeConfig{Enabled: true, Text: "欢迎"}); err != nil {
+		t.Fatalf("save welcome: %v", err)
+	}
+	settings, err := st.GetSettings()
+	if err != nil {
+		t.Fatalf("get settings: %v", err)
+	}
+	settings.AIAPIKey = "sk-backup-test"
+	settings.LinkWhitelist = []string{"example.org"}
+	if err := st.SaveSettings(settings); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+
+	resp, err := ts.Client().Get(ts.URL + "/api/backup/export?include_logs=1")
+	if err != nil {
+		t.Fatalf("export request: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read export body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("export status = %d, body = %s", resp.StatusCode, body)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/json") {
+		t.Errorf("export content-type = %q", ct)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, "attachment") || !strings.Contains(cd, "groupguard-backup-") {
+		t.Errorf("export content-disposition = %q", cd)
+	}
+	var backup store.Backup
+	if err := json.Unmarshal(body, &backup); err != nil {
+		t.Fatalf("decode export: %v", err)
+	}
+	if backup.App != store.BackupApp || backup.Version != store.BackupVersion || !backup.IncludeLogs {
+		t.Fatalf("backup header = %+v", backup)
+	}
+	if len(backup.Rules) != 1 || len(backup.Groups) != 1 || len(backup.Welcomes) != 1 {
+		t.Fatalf("backup counts = rules %d groups %d welcomes %d", len(backup.Rules), len(backup.Groups), len(backup.Welcomes))
+	}
+
+	// 修改当前数据后通过接口恢复。
+	if _, err := st.CreateRule(store.Rule{Name: "临时规则", Pattern: "x", MatchType: "contains", Action: "recall", Enabled: true}); err != nil {
+		t.Fatalf("create extra rule: %v", err)
+	}
+	settings.AIAPIKey = "sk-changed"
+	if err := st.SaveSettings(settings); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+
+	status, respBody := doJSONRequest(t, ts, http.MethodPost, "/api/backup/import", backup)
+	if status != http.StatusOK {
+		t.Fatalf("import status = %d, body = %s", status, respBody)
+	}
+	if !strings.Contains(string(respBody), `"ok":true`) {
+		t.Errorf("import body = %s", respBody)
+	}
+	rules, err := st.ListRules()
+	if err != nil || len(rules) != 1 || rules[0].Name != "备份规则" {
+		t.Fatalf("restored rules = %+v err=%v", rules, err)
+	}
+	if _, hit := s.engine.Match("这是测试广告词"); !hit {
+		t.Errorf("engine was not reloaded with restored rules")
+	}
+	restored, err := st.GetSettings()
+	if err != nil || restored.AIAPIKey != "sk-backup-test" || len(restored.LinkWhitelist) != 1 || restored.LinkWhitelist[0] != "example.org" {
+		t.Fatalf("restored settings = %+v err=%v", restored, err)
+	}
+
+	status, respBody = doJSONRequest(t, ts, http.MethodPost, "/api/backup/import", map[string]any{"app": "other", "version": 1})
+	if status != http.StatusBadRequest {
+		t.Fatalf("invalid import status = %d, body = %s", status, respBody)
+	}
+	badRules := store.Backup{App: store.BackupApp, Version: store.BackupVersion, Rules: []store.Rule{{
+		ID: 1, Name: "坏正则", Pattern: "[", MatchType: "regex", Action: "recall", Enabled: true,
+	}}}
+	status, respBody = doJSONRequest(t, ts, http.MethodPost, "/api/backup/import", badRules)
+	if status != http.StatusBadRequest {
+		t.Fatalf("invalid regex import status = %d, body = %s", status, respBody)
+	}
+}

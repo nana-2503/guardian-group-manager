@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState, type ChangeEvent } from "react"
 import {
   BrainCircuit,
+  Database,
+  Download,
   Info,
   Link2,
   Lock,
@@ -9,6 +11,7 @@ import {
   Save,
   Sparkles,
   Trash2,
+  Upload,
   UserRound,
 } from "lucide-react"
 import { toast } from "@/lib/toast"
@@ -21,6 +24,15 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ModelCombobox } from "@/components/model-combobox"
@@ -30,7 +42,13 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { PageHeader } from "@/components/page-header"
 import { api, errorMessage } from "@/lib/api"
-import type { AIHeader, AITestResult, Settings } from "@/lib/types"
+import type {
+  AIHeader,
+  AITestResult,
+  BackupImportResult,
+  BackupSummary,
+  Settings,
+} from "@/lib/types"
 
 const DEEPSEEK_BASE = "https://api.deepseek.com"
 const OPENCODE_GO_BASE = "https://opencode.ai/inference/go/openai/v1"
@@ -87,6 +105,16 @@ export function SettingsPage({ username }: { username: string }) {
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<AITestResult | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [includeLogs, setIncludeLogs] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [pendingBackup, setPendingBackup] = useState<{
+    name: string
+    text: string
+    summary: BackupSummary
+  } | null>(null)
+  const backupFileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -124,7 +152,109 @@ export function SettingsPage({ username }: { username: string }) {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadKey])
+
+  async function exportBackup() {
+    setExporting(true)
+    try {
+      const res = await fetch(`/api/backup/export?include_logs=${includeLogs ? 1 : 0}`)
+      if (!res.ok) {
+        let message = `导出失败（HTTP ${res.status}）`
+        try {
+          const data = (await res.json()) as { error?: string }
+          if (data?.error) message = data.error
+        } catch {
+          /* 非 JSON 响应 */
+        }
+        if (res.status === 401) window.location.reload()
+        throw new Error(message)
+      }
+      const blob = await res.blob()
+      const disposition = res.headers.get("Content-Disposition") || ""
+      const match = /filename="([^"]+)"/.exec(disposition)
+      const filename = match?.[1] || "groupguard-backup.json"
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement("a")
+      link.href = url
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      toast.success(includeLogs ? "已导出完整备份（含日志）" : "已导出配置备份")
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function handleBackupFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ""
+    if (!file) return
+    if (file.size > 256 * 1024 * 1024) {
+      toast.error("备份文件不能超过 256MB")
+      return
+    }
+    try {
+      const text = await file.text()
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        toast.error("备份文件不是有效的 JSON")
+        return
+      }
+      if (!parsed || typeof parsed !== "object") {
+        toast.error("不是守护者群管的备份文件")
+        return
+      }
+      const summary = parsed as BackupSummary
+      if (summary.app !== "groupguard") {
+        toast.error("不是守护者群管的备份文件")
+        return
+      }
+      if (summary.version !== 1) {
+        toast.error(`不支持的备份版本：${String(summary.version)}`)
+        return
+      }
+      setPendingBackup({ name: file.name, text, summary })
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  }
+
+  async function confirmImport() {
+    if (!pendingBackup) return
+    setImporting(true)
+    try {
+      const res = await fetch("/api/backup/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: pendingBackup.text,
+      })
+      let data: (BackupImportResult & { error?: string }) | null = null
+      try {
+        data = (await res.json()) as BackupImportResult & { error?: string }
+      } catch {
+        /* 非 JSON 响应 */
+      }
+      if (!res.ok) {
+        if (res.status === 401) window.location.reload()
+        throw new Error(data?.error || `导入失败（HTTP ${res.status}）`)
+      }
+      toast.success(
+        `备份已导入：${data?.rules ?? 0} 条规则、${data?.groups ?? 0} 个群配置`,
+      )
+      setPendingBackup(null)
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setImporting(false)
+    }
+  }
 
   async function save() {
     const domains = whitelist
@@ -633,6 +763,116 @@ export function SettingsPage({ username }: { username: string }) {
           ) : null}
         </CardContent>
       </Card>
+
+      <Card className="gap-4">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Database className="size-4 text-primary" />
+            数据备份
+          </CardTitle>
+          <CardDescription>
+            导出或恢复关键词规则、群配置、新人欢迎（含图片）、全局设置与成员缓存。备份文件包含 AI
+            API Key 等敏感配置；勾选日志后还会包含群消息原文，请妥善保管文件。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <label className="flex cursor-pointer items-start gap-3 rounded-lg border p-3">
+            <Checkbox
+              checked={includeLogs}
+              onCheckedChange={(checked) => setIncludeLogs(Boolean(checked))}
+              className="mt-0.5"
+            />
+            <span className="space-y-0.5">
+              <span className="block text-sm font-medium">同时导出处理日志与 AI 日志</span>
+              <span className="block text-xs text-muted-foreground">
+                不勾选时备份文件更小，只包含配置数据；恢复时也不会改动现有日志。
+              </span>
+            </span>
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void exportBackup()}
+              disabled={exporting || importing || loading}
+            >
+              <Download />
+              {exporting ? "导出中…" : "导出备份"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => backupFileRef.current?.click()}
+              disabled={exporting || importing || loading}
+            >
+              <Upload />
+              导入备份
+            </Button>
+            <input
+              ref={backupFileRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(event) => void handleBackupFile(event)}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            导入会覆盖当前规则、群配置、欢迎设置、全局设置与成员缓存，并在确认前展示备份摘要；此操作不可撤销，建议先导出当前备份。
+          </p>
+        </CardContent>
+      </Card>
+
+      <Dialog
+        open={pendingBackup !== null}
+        onOpenChange={(open) => {
+          if (!open && !importing) setPendingBackup(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>确认导入备份</DialogTitle>
+            <DialogDescription>
+              即将用「{pendingBackup?.name || "备份文件"}」覆盖当前配置数据，此操作不可撤销。
+            </DialogDescription>
+          </DialogHeader>
+          {pendingBackup ? (
+            <div className="space-y-2 rounded-lg bg-muted/50 p-3 text-xs">
+              <p className="truncate font-medium">{pendingBackup.name}</p>
+              <p className="text-muted-foreground">
+                导出时间：{pendingBackup.summary.exported_at || "未知"}
+              </p>
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <span>关键词规则：{pendingBackup.summary.rules?.length ?? 0} 条</span>
+                <span>群配置：{pendingBackup.summary.groups?.length ?? 0} 个</span>
+                <span>欢迎配置：{pendingBackup.summary.welcomes?.length ?? 0} 个</span>
+                <span>成员缓存：{pendingBackup.summary.members?.length ?? 0} 条</span>
+                <span className="col-span-2">
+                  日志：
+                  {pendingBackup.summary.include_logs
+                    ? `处理日志 ${pendingBackup.summary.logs?.length ?? 0} 条，AI 日志 ${pendingBackup.summary.ai_logs?.length ?? 0} 条（将一并覆盖）`
+                    : "备份不含日志，现有日志保持不变"}
+                </span>
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setPendingBackup(null)}
+              disabled={importing}
+            >
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void confirmImport()}
+              disabled={importing}
+            >
+              {importing ? "导入中…" : "覆盖并导入"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

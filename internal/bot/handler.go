@@ -163,6 +163,9 @@ func (h *Handler) HandleGroupMessage(ev qq.GroupMessage) {
 	if isExempt(group.ExemptMembers, ev.Author.MemberOpenID) {
 		return
 	}
+	if err := h.store.IncrementGroupChecked(ev.GroupOpenID); err != nil {
+		h.log.Warn("更新群检测消息计数失败", "group", ev.GroupOpenID, "err", err)
+	}
 
 	settings, err := h.store.GetSettings()
 	if err != nil {

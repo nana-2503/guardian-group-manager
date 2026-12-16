@@ -51,6 +51,7 @@ export interface GroupConfig {
   group_id: string
   name: string
   enabled: boolean
+  checked_count: number
   keyword_check: boolean
   keyword_first: boolean
   block_links: boolean
@@ -219,4 +220,27 @@ export interface QrBindStatus {
 export interface InviteInfo {
   url: string
   qr: string
+}
+
+export interface BackupSummary {
+  app: string
+  version: number
+  exported_at: string
+  include_logs: boolean
+  rules?: unknown[]
+  groups?: unknown[]
+  welcomes?: unknown[]
+  members?: unknown[]
+  logs?: unknown[]
+  ai_logs?: unknown[]
+}
+
+export interface BackupImportResult {
+  ok: boolean
+  rules: number
+  groups: number
+  welcomes: number
+  include_logs: boolean
+  logs: number
+  ai_logs: number
 }

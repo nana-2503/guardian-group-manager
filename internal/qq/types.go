@@ -147,7 +147,9 @@ func (a *ARKData) IsGroupCard() bool {
 	arkType := strings.ToLower(strings.TrimSpace(a.ArkType))
 	tag := strings.ToLower(a.fieldString("tag"))
 
-	if strings.Contains(tag, "群名片") || strings.Contains(tag, "推荐群") || strings.Contains(tag, "群邀请") {
+	if strings.Contains(tag, "群名片") || strings.Contains(tag, "推荐群") ||
+		strings.Contains(tag, "群邀请") || strings.Contains(tag, "群聊名片") ||
+		(strings.Contains(tag, "群") && (strings.Contains(tag, "名片") || strings.Contains(tag, "推荐") || strings.Contains(tag, "邀请"))) {
 		return true
 	}
 	summary := strings.ToLower(strings.Join([]string{
@@ -157,25 +159,70 @@ func (a *ARKData) IsGroupCard() bool {
 		a.fieldString("desc"),
 		a.fieldString("contact"),
 	}, "\n"))
-	if strings.Contains(summary, "群名片") || strings.Contains(summary, "推荐群聊") ||
-		strings.Contains(summary, "群聊邀请") || strings.Contains(summary, "邀请加入群") {
+	if containsGroupCardMarker(summary) {
 		return true
 	}
-	jump := strings.ToLower(a.JumpURL())
+	if strings.Contains(arkType, "group") && (strings.Contains(arkType, "card") ||
+		strings.Contains(arkType, "contact") || strings.Contains(arkType, "invite")) {
+		return true
+	}
+	jump := strings.ToLower(strings.Join([]string{
+		a.JumpURL(),
+		a.fieldString("pc_jump_url"),
+		a.fieldString("legacy_url"),
+		a.fieldString("qqdocurl"),
+	}, "\n"))
 	if strings.Contains(jump, "card_type=group") ||
 		strings.Contains(jump, "groupwpa") ||
+		strings.Contains(jump, "qunwpa") ||
 		strings.Contains(jump, "groupuin=") ||
-		strings.Contains(jump, "group_code=") {
+		strings.Contains(jump, "group_code=") ||
+		strings.Contains(jump, "qun.qq.com") ||
+		strings.Contains(jump, "qm.qq.com") {
 		return true
 	}
 	// 群头像固定为 p.qlogo.cn/gh/<群号>/...，好友名片不会使用该路径。
-	avatar := strings.ToLower(a.fieldString("avatar"))
-	contactLike := strings.Contains(arkType, "contact") || strings.Contains(tag, "名片") ||
-		a.fieldString("nickname") != ""
-	if contactLike && strings.Contains(avatar, "qlogo.cn/gh/") {
-		return true
+	// 部分版本把头像放在其他字段或直接省略 tag，扫描全部字符串字段兜底。
+	for _, v := range a.stringFields() {
+		lower := strings.ToLower(v)
+		if strings.Contains(lower, "qlogo.cn/gh/") {
+			return true
+		}
 	}
 	return false
+}
+
+// containsGroupCardMarker 判断一段摘要文字是否带有群名片/推荐群/群邀请特征。
+func containsGroupCardMarker(s string) bool {
+	s = strings.ToLower(s)
+	for _, marker := range []string{
+		"群名片", "群聊名片", "推荐群", "群聊推荐", "群邀请", "群聊邀请",
+		"邀请加入群", "邀请你加入群", "邀请加群", "加入群聊",
+	} {
+		if strings.Contains(s, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// stringFields 返回卡片 fields 中的所有字符串值（排序后用于稳定遍历）。
+func (a *ARKData) stringFields() []string {
+	if a == nil || len(a.Fields) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(a.Fields))
+	for key := range a.Fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if v, ok := a.Fields[key].(string); ok {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // GroupCardInfo 返回群名片里的群名和群号，用于日志详情。
@@ -309,11 +356,14 @@ func groupUINFromText(text string) string {
 // looksLikeGroupCardText 用于没有 ark_data 时，从结构化卡片摘要里识别群名片。
 func looksLikeGroupCardText(text string) bool {
 	s := strings.ToLower(text)
-	return strings.Contains(s, "群名片") ||
-		strings.Contains(s, "推荐群聊") ||
-		strings.Contains(s, "群聊邀请") ||
-		strings.Contains(s, "群邀请") ||
-		strings.Contains(s, "card_type=group")
+	return containsGroupCardMarker(s) || strings.Contains(s, "card_type=group")
+}
+
+// looksLikeCardSummary 判断文本是否像 QQ 结构化卡片摘要（而非普通聊天文本）。
+func looksLikeCardSummary(text string) bool {
+	return strings.Contains(text, "[卡片消息]") ||
+		strings.Contains(text, "摘要:") ||
+		strings.Contains(text, "摘要：")
 }
 
 // truncateText 按字符截断，避免异常长的卡片描述撑爆送审内容。
@@ -481,7 +531,7 @@ func (m *GroupMessage) findGroupCard() *ARKData {
 			return card
 		}
 	}
-	if m.MessageType == 3 && looksLikeGroupCardText(m.Content) {
+	if (m.MessageType == 3 || looksLikeCardSummary(m.Content)) && looksLikeGroupCardText(m.Content) {
 		return &ARKData{Prompt: m.Content}
 	}
 	return nil
@@ -491,7 +541,7 @@ func elementGroupCard(el *MsgElement) *ARKData {
 	if el.ARKData != nil && el.ARKData.IsGroupCard() {
 		return el.ARKData
 	}
-	if el.MessageType == 3 && looksLikeGroupCardText(el.Content) {
+	if (el.MessageType == 3 || looksLikeCardSummary(el.Content)) && looksLikeGroupCardText(el.Content) {
 		return &ARKData{Prompt: el.Content}
 	}
 	for i := range el.Elements {

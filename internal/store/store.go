@@ -30,10 +30,12 @@ type Rule struct {
 }
 
 type GroupConfig struct {
-	GroupID      string `json:"group_id"`
-	Name         string `json:"name"`
-	Enabled      bool   `json:"enabled"`
-	KeywordCheck bool   `json:"keyword_check"`
+	GroupID string `json:"group_id"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+	// CheckedCount 是该群累计进入检测流程的消息总数（不含命令、豁免成员和关闭管理时的消息）。
+	CheckedCount int64 `json:"checked_count"`
+	KeywordCheck bool  `json:"keyword_check"`
 	// KeywordFirst 开启后所有关键词规则先于 AI 执行，命中直接处置。
 	KeywordFirst bool `json:"keyword_first"`
 	BlockLinks   bool `json:"block_links"`
@@ -147,6 +149,7 @@ CREATE TABLE IF NOT EXISTS groups (
     group_id       TEXT PRIMARY KEY,
     name           TEXT    NOT NULL DEFAULT '',
     enabled        INTEGER NOT NULL DEFAULT 1,
+    checked_count  INTEGER NOT NULL DEFAULT 0,
     keyword_check  INTEGER NOT NULL DEFAULT 1,
     keyword_first  INTEGER NOT NULL DEFAULT 0,
     block_links    INTEGER NOT NULL DEFAULT 0,
@@ -372,6 +375,7 @@ func (s *Store) ensureViolationColumns() error {
 		{"flood_window_seconds", `ALTER TABLE groups ADD COLUMN flood_window_seconds INTEGER NOT NULL DEFAULT 60`},
 		{"flood_max_messages", `ALTER TABLE groups ADD COLUMN flood_max_messages INTEGER NOT NULL DEFAULT 5`},
 		{"flood_mute_minutes", `ALTER TABLE groups ADD COLUMN flood_mute_minutes INTEGER NOT NULL DEFAULT 10`},
+		{"checked_count", `ALTER TABLE groups ADD COLUMN checked_count INTEGER NOT NULL DEFAULT 0`},
 	}
 	for _, col := range cols {
 		var name string
@@ -555,7 +559,7 @@ func (s *Store) DeleteRule(id int64) error {
 
 // ---------- groups ----------
 
-const groupColumns = `group_id, name, enabled, keyword_check, keyword_first, block_links, image_check, video_check, group_card_check, qzone_check, ai_check, nickname_check,
+const groupColumns = `group_id, name, enabled, checked_count, keyword_check, keyword_first, block_links, image_check, video_check, group_card_check, qzone_check, ai_check, nickname_check,
 	flood_check, flood_window_seconds, flood_max_messages, flood_mute_minutes,
 	exempt_admins, exempt_members, message_mode, updated_at,
 	violation_limit, violation_action, violation_mute_seconds, violation_window_hours, kick_limit, command_admins, command_allow_group_admins`
@@ -564,7 +568,7 @@ func scanGroup(scanner interface{ Scan(...any) error }) (GroupConfig, error) {
 	var g GroupConfig
 	var en, kc, kf, bl, ic, vc, gc, qz, ac, nc, fc, ea, allowGroupAdmins int
 	var members, commandAdmins string
-	if err := scanner.Scan(&g.GroupID, &g.Name, &en, &kc, &kf, &bl, &ic, &vc, &gc, &qz, &ac, &nc,
+	if err := scanner.Scan(&g.GroupID, &g.Name, &en, &g.CheckedCount, &kc, &kf, &bl, &ic, &vc, &gc, &qz, &ac, &nc,
 		&fc, &g.FloodWindowSeconds, &g.FloodMaxMessages, &g.FloodMuteMinutes,
 		&ea, &members, &g.MessageMode, &g.UpdatedAt,
 		&g.ViolationLimit, &g.ViolationAction, &g.ViolationMuteSeconds, &g.ViolationWindowHours, &g.KickLimit,
@@ -678,6 +682,15 @@ func (s *Store) UpdateGroup(g GroupConfig) error {
 
 func (s *Store) SetMessageMode(groupID, mode string) error {
 	_, err := s.db.Exec(`UPDATE groups SET message_mode=?, updated_at=? WHERE group_id=?`, mode, nowString(), groupID)
+	return err
+}
+
+// IncrementGroupChecked 累加该群已检测消息总数。
+func (s *Store) IncrementGroupChecked(groupID string) error {
+	if groupID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE groups SET checked_count = checked_count + 1 WHERE group_id=?`, groupID)
 	return err
 }
 

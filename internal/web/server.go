@@ -109,6 +109,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/settings", s.handleSettingsSave)
 	mux.HandleFunc("POST /api/settings/ai/test", s.handleAITest)
 	mux.HandleFunc("POST /api/settings/ai/models", s.handleAIModels)
+	mux.HandleFunc("GET /api/backup/export", s.handleBackupExport)
+	mux.HandleFunc("POST /api/backup/import", s.handleBackupImport)
 
 	sub, err := fs.Sub(staticFiles, "static")
 	if err != nil {
@@ -958,6 +960,119 @@ func (s *Server) handleAILogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+// ---------- backup ----------
+
+const maxBackupUpload = 256 << 20
+
+func (s *Server) handleBackupExport(w http.ResponseWriter, r *http.Request) {
+	includeLogs := false
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("include_logs"))) {
+	case "1", "true", "yes":
+		includeLogs = true
+	}
+	backup, err := s.store.ExportBackup(includeLogs)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "导出备份失败："+err.Error())
+		return
+	}
+	raw, err := json.MarshalIndent(backup, "", "  ")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "生成备份失败："+err.Error())
+		return
+	}
+	filename := fmt.Sprintf("groupguard-backup-%s.json", time.Now().Format("20060102-150405"))
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+	s.log.Info("已导出备份数据", "include_logs", includeLogs, "bytes", len(raw),
+		"rules", len(backup.Rules), "groups", len(backup.Groups), "welcomes", len(backup.Welcomes),
+		"logs", len(backup.Logs), "ai_logs", len(backup.AILogs))
+}
+
+func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBackupUpload)
+	var backup store.Backup
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(&backup); err != nil {
+		if strings.Contains(err.Error(), "request body too large") {
+			writeError(w, http.StatusRequestEntityTooLarge, "备份文件过大（最大 256MB）")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "备份文件格式错误："+err.Error())
+		return
+	}
+	if backup.App != store.BackupApp {
+		writeError(w, http.StatusBadRequest, "不是守护者群管的备份文件")
+		return
+	}
+	if backup.Version != store.BackupVersion {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("不支持的备份版本：%d", backup.Version))
+		return
+	}
+	for i, rule := range backup.Rules {
+		matchType := rule.MatchType
+		if matchType == "" {
+			matchType = "contains"
+		}
+		if err := rules.ValidatePattern(matchType, rule.Pattern, rule.CaseSensitive); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("第 %d 条规则无效：%s", i+1, err.Error()))
+			return
+		}
+	}
+	if raw, ok := backup.Settings["link_whitelist"]; ok && raw != "" {
+		var list []string
+		if err := json.Unmarshal([]byte(raw), &list); err != nil {
+			writeError(w, http.StatusBadRequest, "备份中的链接白名单格式错误")
+			return
+		}
+	}
+	if raw, ok := backup.Settings["ai_headers"]; ok && raw != "" {
+		var headers []store.HeaderKV
+		if err := json.Unmarshal([]byte(raw), &headers); err != nil {
+			writeError(w, http.StatusBadRequest, "备份中的 AI 请求头格式错误")
+			return
+		}
+	}
+	if base := strings.TrimSpace(backup.Settings["ai_base_url"]); base != "" {
+		if err := ai.ValidateBaseURL(base); err != nil {
+			writeError(w, http.StatusBadRequest, "备份中的 AI 接口地址无效："+err.Error())
+			return
+		}
+	}
+	if err := s.store.ImportBackup(backup); err != nil {
+		if errors.Is(err, store.ErrInvalidBackup) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "导入备份失败："+err.Error())
+		return
+	}
+	if err := s.reloadRules(); err != nil {
+		s.log.Error("导入备份后重新加载规则失败", "err", err)
+		writeError(w, http.StatusInternalServerError, "备份已导入，但重新加载规则失败："+err.Error())
+		return
+	}
+	if settings, err := s.store.GetSettings(); err != nil {
+		s.log.Warn("导入备份后读取设置失败", "err", err)
+	} else if s.ai != nil {
+		s.ai.Update(aiConfig(settings))
+	}
+	s.log.Info("已导入备份数据", "include_logs", backup.IncludeLogs,
+		"rules", len(backup.Rules), "groups", len(backup.Groups), "welcomes", len(backup.Welcomes),
+		"logs", len(backup.Logs), "ai_logs", len(backup.AILogs))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"rules":        len(backup.Rules),
+		"groups":       len(backup.Groups),
+		"welcomes":     len(backup.Welcomes),
+		"include_logs": backup.IncludeLogs,
+		"logs":         len(backup.Logs),
+		"ai_logs":      len(backup.AILogs),
+	})
 }
 
 // ---------- settings ----------

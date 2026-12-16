@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Info, Pencil, RefreshCw, ShieldAlert, Terminal, UserCog, Users, PartyPopper } from "lucide-react"
+import { Activity, Info, Pencil, RefreshCw, ShieldAlert, Terminal, UserCog, Users, PartyPopper } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -84,6 +84,31 @@ export function GroupsPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    let cancelled = false
+    const timer = window.setInterval(async () => {
+      if (document.hidden) return
+      try {
+        const data = await api<GroupConfig[]>("/api/groups")
+        if (cancelled || !Array.isArray(data)) return
+        const counts = new Map(data.map((item) => [item.group_id, item.checked_count]))
+        setGroups((prev) =>
+          prev.map((item) =>
+            counts.has(item.group_id)
+              ? { ...item, checked_count: counts.get(item.group_id) ?? item.checked_count }
+              : item,
+          ),
+        )
+      } catch {
+        /* 轮询失败时保留当前计数，下次再试 */
+      }
+    }, 5000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [])
 
   function replaceGroup(saved: GroupConfig) {
     setGroups((prev) => prev.map((item) => (item.group_id === saved.group_id ? saved : item)))
@@ -171,9 +196,18 @@ export function GroupsPage() {
                     </p>
                     <ModeBadge mode={group.message_mode} />
                   </div>
-                  <p className="mono mt-1 truncate text-xs text-muted-foreground">
-                    {group.group_id}
-                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <p className="mono truncate text-xs text-muted-foreground">
+                      {group.group_id}
+                    </p>
+                    <Badge
+                      variant="secondary"
+                      className="gap-1 px-1.5 py-0 text-[11px] font-normal"
+                    >
+                      <Activity className="size-3" />
+                      检测消息 {(group.checked_count ?? 0).toLocaleString("zh-CN")} 条
+                    </Badge>
+                  </div>
                 </div>
                 <Button variant="ghost" size="sm" onClick={() => setRenaming(group)}>
                   <Pencil />

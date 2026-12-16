@@ -1783,3 +1783,60 @@ type staticErr string
 func (e staticErr) Error() string { return string(e) }
 
 const errDelete = staticErr("delete failed")
+
+func TestGroupCheckedCount(t *testing.T) {
+	h, st, _ := setupHandler(t)
+	g, found, err := st.GetGroup("GROUP_OPENID_1")
+	if err != nil || !found {
+		t.Fatalf("get group: found=%v err=%v", found, err)
+	}
+	g.AICheck = false
+	g.ExemptAdmins = true
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+	checked := func() int64 {
+		got, _, err := st.GetGroup("GROUP_OPENID_1")
+		if err != nil {
+			t.Fatalf("get group: %v", err)
+		}
+		return got.CheckedCount
+	}
+
+	h.HandleGroupMessage(testMessage("COUNT1", "普通消息", "member", "MEMBER_A"))
+	if got := checked(); got != 1 {
+		t.Fatalf("checked after normal message = %d, want 1", got)
+	}
+
+	h.HandleGroupMessage(testMessage("COUNT2", "管理员消息", "admin", "ADMIN_A"))
+	if got := checked(); got != 1 {
+		t.Fatalf("checked after exempt admin = %d, want 1", got)
+	}
+
+	g.ExemptMembers = []string{"EXEMPT1"}
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+	h.HandleGroupMessage(testMessage("COUNT3", "豁免成员消息", "member", "EXEMPT1"))
+	if got := checked(); got != 1 {
+		t.Fatalf("checked after exempt member = %d, want 1", got)
+	}
+
+	g.Enabled = false
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+	h.HandleGroupMessage(testMessage("COUNT4", "关闭管理时的消息", "member", "MEMBER_B"))
+	if got := checked(); got != 1 {
+		t.Fatalf("checked after disabled group = %d, want 1", got)
+	}
+
+	g.Enabled = true
+	if err := st.UpdateGroup(g); err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+	h.HandleGroupMessage(testMessage("COUNT5", "恢复后消息", "member", "MEMBER_B"))
+	if got := checked(); got != 2 {
+		t.Fatalf("checked after re-enabled message = %d, want 2", got)
+	}
+}

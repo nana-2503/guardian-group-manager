@@ -328,3 +328,52 @@ func TestImageURLs(t *testing.T) {
 		t.Fatal("empty message should not have video")
 	}
 }
+
+func TestGroupCardVariants(t *testing.T) {
+	cases := []struct {
+		name string
+		msg  GroupMessage
+	}{
+		{
+			name: "tag 群聊推荐",
+			msg: GroupMessage{MessageType: 3, ARKData: &ARKData{
+				Prompt: "推荐群聊：测试群", Fields: map[string]any{"tag": "群聊推荐", "nickname": "测试群"},
+			}},
+		},
+		{
+			name: "pc_jump_url 群邀请",
+			msg: GroupMessage{MessageType: 3, ARKData: &ARKData{
+				Prompt: "邀请你加入群聊", ArkName: "群邀请",
+				Fields: map[string]any{"pc_jump_url": "https://qm.qq.com/cgi-bin/qm/qr?k=abc&group_code=123456789"},
+			}},
+		},
+		{
+			name: "只有群头像字段",
+			msg: GroupMessage{MessageType: 3, ARKData: &ARKData{
+				Prompt: "好友名片",
+				Fields: map[string]any{"avatar": "https://p.qlogo.cn/gh/123456789/123456789_1/100"},
+			}},
+		},
+		{
+			name: "ark_type 为 group_card",
+			msg:  GroupMessage{MessageType: 3, ARKData: &ARKData{ArkType: "group_card", Prompt: "分享群"}},
+		},
+		{
+			name: "卡片摘要但 message_type=0",
+			msg:  GroupMessage{MessageType: 0, Content: "[卡片消息] 好友名片\n摘要: 群名片: 测试群\n群号: 123456789"},
+		},
+		{
+			name: "嵌套摘要卡片",
+			msg: GroupMessage{MessageType: 103, Elements: []MsgElement{{
+				MessageType: 103, Content: "[卡片消息] 好友名片\n摘要: 推荐群聊: 嵌套群",
+			}}},
+		},
+	}
+	for _, tc := range cases {
+		if name, _, ok := tc.msg.GroupCard(); !ok {
+			t.Errorf("%s: should be detected as group card", tc.name)
+		} else if name == "" {
+			t.Logf("%s: detected with empty name", tc.name)
+		}
+	}
+}
